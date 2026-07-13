@@ -326,20 +326,34 @@ export async function atualizarSolicitacao(
   return store.solicitacoes[idx];
 }
 
-export function adminPassword() {
-  const raw = (process.env.ADMIN_PASSWORD || "Jaogay123").trim().replace(/^["']|["']$/g, "");
-  return raw || "Jaogay123";
+/**
+ * Acesso dinâmico evita que o bundler substitua process.env.FOO por
+ * `undefined` no build — o que fazia a sessão ser assinada com um
+ * segredo e validada com outro (login ok → painel joga fora).
+ */
+function readEnv(key: string): string | undefined {
+  try {
+    const v = process.env[key];
+    if (typeof v !== "string") return undefined;
+    const t = v.trim().replace(/^["']|["']$/g, "");
+    return t || undefined;
+  } catch {
+    return undefined;
+  }
 }
 
+export function adminPassword() {
+  return readEnv("ADMIN_PASSWORD") || "Jaogay123";
+}
+
+/** Segredo fixo de app + env: nunca depende de inlining no build. */
 function sessionSecret() {
-  const raw = (
-    process.env.ADMIN_SESSION_SECRET ||
-    process.env.VALIDACAO_SECRET ||
-    adminPassword()
-  )
-    .trim()
-    .replace(/^["']|["']$/g, "");
-  return raw || adminPassword();
+  const fromEnv =
+    readEnv("ADMIN_SESSION_SECRET") ||
+    readEnv("VALIDACAO_SECRET") ||
+    readEnv("ADMIN_PASSWORD");
+  // Sufixo evita colisão com assinatura de validação de PDF
+  return `${fromEnv || "Jaogay123"}:meuatestado-admin-v1`;
 }
 
 function b64url(buf: Buffer | string) {

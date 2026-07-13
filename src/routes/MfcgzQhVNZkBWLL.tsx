@@ -100,11 +100,26 @@ function AdminPage() {
     setErro("");
     try {
       const data = await adminDashboard({ data: { session: sess } });
+      if (!data.success) {
+        setErroLogin(data.message || "Sessão expirada — entre de novo");
+        setSession(null);
+        sessionStorage.removeItem(SESSION_KEY);
+        setDash(null);
+        return;
+      }
       setDash(data);
     } catch (e) {
-      setErro(e instanceof Error ? e.message : "Erro ao carregar painel");
-      setSession(null);
-      sessionStorage.removeItem(SESSION_KEY);
+      const msg = e instanceof Error ? e.message : "Erro ao carregar painel";
+      // Só desloga se for falha de autenticação — erros de Redis/rede
+      // não devem jogar de volta para a tela de login.
+      if (msg.includes("AUTH_REQUIRED") || /sess[aã]o admin inválida/i.test(msg)) {
+        setErroLogin("Sessão inválida ou expirada — entre de novo");
+        setSession(null);
+        sessionStorage.removeItem(SESSION_KEY);
+        setDash(null);
+      } else {
+        setErro(msg);
+      }
     } finally {
       setLoadingDash(false);
     }

@@ -129,11 +129,22 @@ async function persistir(registro: ValidacaoAtestado) {
   await saveDisk(store);
 }
 
+function readEnv(key: string): string | undefined {
+  try {
+    const v = process.env[key];
+    if (typeof v !== "string") return undefined;
+    const t = v.trim().replace(/^["']|["']$/g, "");
+    return t || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function secret() {
   return (
-    process.env.VALIDACAO_SECRET ||
-    process.env.APP_URL ||
-    process.env.VITE_APP_URL ||
+    readEnv("VALIDACAO_SECRET") ||
+    readEnv("APP_URL") ||
+    readEnv("VITE_APP_URL") ||
     "dev-only-change-me"
   );
 }

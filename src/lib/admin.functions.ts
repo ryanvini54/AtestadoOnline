@@ -26,7 +26,7 @@ import { hasDurableRedis, redisEnvDebug } from "./redis.ts";
 
 function exigirSessao(session: string) {
   if (!validarSessaoAdmin(session)) {
-    throw new Error("Sessão admin inválida ou expirada");
+    throw new Error("AUTH_REQUIRED: Sessão admin inválida ou expirada");
   }
 }
 
@@ -48,7 +48,13 @@ export const adminLogin = createServerFn({ method: "POST" })
 export const adminDashboard = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => z.object({ session: z.string().min(1) }).parse(d))
   .handler(async ({ data }) => {
-    exigirSessao(data.session);
+    if (!validarSessaoAdmin(data.session)) {
+      return {
+        success: false as const,
+        authError: true as const,
+        message: "Sessão admin inválida ou expirada",
+      };
+    }
     const [solicitacoes, acessos] = await Promise.all([listarSolicitacoes(), listarAcessos(150)]);
     const hoje = new Date().toISOString().slice(0, 10);
     const previewsHoje = solicitacoes.filter((s) => s.criadoEm.startsWith(hoje)).length;
