@@ -1,4 +1,8 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { listarSolicitacoes } from "./admin-store.ts";
+import { MEDICO_ATESTADO } from "./medico-atestado.ts";
 
 export type ValidacaoAtestado = {
   token: string;
@@ -15,7 +19,7 @@ export type ValidacaoAtestado = {
   criadoEm: string;
 };
 
-/** Payload compacto no token (sem storage no disco — funciona no Vercel). */
+/** Payload compacto — só para tokens longos antigos (compat). */
 type PayloadCompacto = {
   v: 1;
   p: string;
@@ -30,6 +34,59 @@ type PayloadCompacto = {
   de: string;
   ce: string;
 };
+
+type StoreShape = {
+  byToken: Record<string, ValidacaoAtestado>;
+};
+
+const g = globalThis as typeof globalThis & {
+  __meuatestadoValidacoes?: StoreShape;
+};
+
+const MAX_VALIDACOES = 2000;
+
+function memory(): StoreShape {
+  if (!g.__meuatestadoValidacoes) {
+    g.__meuatestadoValidacoes = { byToken: {} };
+  }
+  return g.__meuatestadoValidacoes;
+}
+
+function storePath() {
+  const base = process.env.VERCEL ? "/tmp" : join(process.cwd(), "data", "admin");
+  return { dir: base, file: join(base, "validacoes.json") };
+}
+
+async function loadDisk(): Promise<StoreShape | null> {
+  try {
+    const { file } = storePath();
+    const raw = await readFile(file, "utf8");
+    const parsed = JSON.parse(raw) as StoreShape;
+    if (!parsed?.byToken || typeof parsed.byToken !== "object") return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function saveDisk(store: StoreShape) {
+  try {
+    const { dir, file } = storePath();
+    await mkdir(dir, { recursive: true });
+    await writeFile(file, JSON.stringify(store), "utf8");
+  } catch {
+    /* sem disco */
+  }
+}
+
+async function hydrate(): Promise<StoreShape> {
+  const mem = memory();
+  if (Object.keys(mem.byToken).length === 0) {
+    const disk = await loadDisk();
+    if (disk) mem.byToken = disk.byToken;
+  }
+  return mem;
+}
 
 function secret() {
   return (
@@ -56,23 +113,6 @@ function verify(body: string, sig: string) {
   return timingSafeEqual(expected, got);
 }
 
-function pack(dados: Omit<ValidacaoAtestado, "token">): PayloadCompacto {
-  return {
-    v: 1,
-    p: dados.paciente,
-    c: dados.cpf,
-    ci: dados.cidade,
-    cid: dados.cid,
-    d: dados.doenca,
-    da: dados.dataAtendimento,
-    pe: dados.periodoAfastamento,
-    m: dados.medico,
-    crm: dados.crm,
-    de: dados.dataEmissao,
-    ce: dados.criadoEm,
-  };
-}
-
 function unpack(p: PayloadCompacto, token: string): ValidacaoAtestado {
   return {
     token,
@@ -90,17 +130,52 @@ function unpack(p: PayloadCompacto, token: string): ValidacaoAtestado {
   };
 }
 
+function novoTokenCurto() {
+  // ~10 chars — URL curta e QR mais limpo
+  return randomBytes(7).toString("base64url");
+}
+
+function formatarDataBr(iso: string) {
+  if (/^\d{2}\/\d{2}\/\d{4}/.test(iso)) return iso;
+  const [y, m, d] = iso.split("-");
+  if (!y || !m || !d) return iso;
+  return `${d}/${m}/${y}`;
+}
+
+async function persistir(registro: ValidacaoAtestado) {
+  const store = await hydrate();
+  store.byToken[registro.token] = registro;
+  const keys = Object.keys(store.byToken);
+  if (keys.length > MAX_VALIDACOES) {
+    const ordenadas = keys
+      .map((k) => ({ k, em: store.byToken[k]?.criadoEm || "" }))
+      .sort((a, b) => a.em.localeCompare(b.em));
+    for (const { k } of ordenadas.slice(0, keys.length - MAX_VALIDACOES)) {
+      delete store.byToken[k];
+    }
+  }
+  await saveDisk(store);
+}
+
 export async function salvarValidacao(
   dados: Omit<ValidacaoAtestado, "token" | "criadoEm">,
 ): Promise<ValidacaoAtestado> {
   const criadoEm = new Date().toISOString();
-  const body = b64url(JSON.stringify(pack({ ...dados, criadoEm })));
-  const token = `${body}.${sign(body)}`;
-  return unpack(JSON.parse(Buffer.from(body, "base64url").toString("utf8")), token);
+  let token = novoTokenCurto();
+  const store = await hydrate();
+  // evita colisão rara
+  while (store.byToken[token]) token = novoTokenCurto();
+
+  const registro: ValidacaoAtestado = {
+    ...dados,
+    token,
+    criadoEm,
+  };
+  await persistir(registro);
+  return registro;
 }
 
-export async function buscarValidacao(token: string): Promise<ValidacaoAtestado | null> {
-  // Token assinado: payload.base64url + "." + hmac.base64url
+function buscarLegacyAssinado(token: string): ValidacaoAtestado | null {
   const i = token.lastIndexOf(".");
   if (i <= 0) return null;
   const body = token.slice(0, i);
@@ -113,6 +188,49 @@ export async function buscarValidacao(token: string): Promise<ValidacaoAtestado 
     const raw = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as PayloadCompacto;
     if (raw?.v !== 1 || typeof raw.p !== "string") return null;
     return unpack(raw, token);
+  } catch {
+    return null;
+  }
+}
+
+export async function buscarValidacao(token: string): Promise<ValidacaoAtestado | null> {
+  if (!token || token.length < 6) return null;
+
+  // Links antigos (JWT no QR) continuam válidos
+  if (token.includes(".")) {
+    return buscarLegacyAssinado(token);
+  }
+
+  if (!/^[A-Za-z0-9_-]{6,24}$/.test(token)) return null;
+
+  const store = await hydrate();
+  const direto = store.byToken[token];
+  if (direto) return direto;
+
+  // Fallback: lead no painel admin (mesmo token)
+  try {
+    const leads = await listarSolicitacoes();
+    const lead = leads.find((s) => s.tokenValidacao === token);
+    if (!lead) return null;
+    const uf = (lead.input?.ufPaciente || "").toUpperCase();
+    const cidade = [lead.input?.cidadePaciente, uf].filter(Boolean).join(" - ") || "-";
+    const registro: ValidacaoAtestado = {
+      token,
+      paciente: lead.paciente,
+      cpf: lead.cpf,
+      cidade,
+      cid: lead.cid,
+      doenca: lead.doenca,
+      dataAtendimento: formatarDataBr(lead.dataInicio),
+      periodoAfastamento:
+        lead.diasAfastamento === 1 ? "1 dia(s)" : `${lead.diasAfastamento} dia(s)`,
+      medico: MEDICO_ATESTADO.nome,
+      crm: uf ? `${MEDICO_ATESTADO.crm} - ${uf}` : MEDICO_ATESTADO.crm,
+      dataEmissao: `${formatarDataBr(lead.dataInicio)} às ${lead.input?.horaChegada || "00:00"}`,
+      criadoEm: lead.criadoEm,
+    };
+    await persistir(registro);
+    return registro;
   } catch {
     return null;
   }
