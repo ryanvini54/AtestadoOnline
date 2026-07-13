@@ -20,6 +20,7 @@ export const Route = createFileRoute("/MfcgzQhVNZkBWLL")({
 const SESSION_KEY = "meuatestado-admin-session";
 
 type DashData = Awaited<ReturnType<typeof adminDashboard>>;
+type Lead = Extract<DashData, { success: true }>["solicitacoes"][number];
 
 function formatarData(iso: string) {
   try {
@@ -40,16 +41,36 @@ function formatarCpf(cpf: string) {
   return d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4");
 }
 
+function formatarTel(tel: string) {
+  const d = tel.replace(/\D/g, "");
+  if (d.length === 11) return d.replace(/(\d{2})(\d{5})(\d{4})/, "($1) $2-$3");
+  if (d.length === 10) return d.replace(/(\d{2})(\d{4})(\d{4})/, "($1) $2-$3");
+  return tel || "—";
+}
+
 function statusLabel(s: string) {
   if (s === "entregue") return "Entregue";
-  if (s === "pago") return "Pago / final";
-  return "Pr├®via";
+  if (s === "pago") return "Pago";
+  return "Lead / prévia";
 }
 
 function statusClass(s: string) {
   if (s === "entregue") return "bg-emerald-100 text-emerald-800";
   if (s === "pago") return "bg-amber-100 text-amber-900";
-  return "bg-slate-100 text-slate-700";
+  return "bg-sky-100 text-sky-800";
+}
+
+function linkZapLead(lead: Lead) {
+  if (!lead.whatsapp) return null;
+  const msg = [
+    `Olá ${lead.paciente.split(" ")[0]}!`,
+    "",
+    "Aqui é da equipe Meu Atestado.",
+    "Confirmamos seu pedido. Estou enviando agora o PDF final do atestado.",
+    "",
+    "Qualquer dúvida, responda por aqui.",
+  ].join("\n");
+  return `https://wa.me/${lead.whatsapp}?text=${encodeURIComponent(msg)}`;
 }
 
 function AdminPage() {
@@ -61,7 +82,7 @@ function AdminPage() {
   const [loadingDash, setLoadingDash] = useState(false);
   const [erro, setErro] = useState("");
   const [busca, setBusca] = useState("");
-  const [tab, setTab] = useState<"solicitacoes" | "acessos">("solicitacoes");
+  const [tab, setTab] = useState<"leads" | "acessos">("leads");
   const [busyId, setBusyId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -88,17 +109,18 @@ function AdminPage() {
     if (session) void carregar(session);
   }, [session, carregar]);
 
-  const filtradas = useMemo(() => {
-    if (!dash || !("solicitacoes" in dash)) return [];
+  const leads = useMemo(() => {
+    if (!dash || !("solicitacoes" in dash)) return [] as Lead[];
     const q = busca.trim().toLowerCase();
     if (!q) return dash.solicitacoes;
     return dash.solicitacoes.filter(
       (s) =>
         s.paciente.toLowerCase().includes(q) ||
         s.cpf.includes(q.replace(/\D/g, "")) ||
+        s.telefone.includes(q.replace(/\D/g, "")) ||
+        s.email.toLowerCase().includes(q) ||
         s.cid.toLowerCase().includes(q) ||
-        s.hospitalNome.toLowerCase().includes(q) ||
-        s.id.includes(q),
+        s.hospitalNome.toLowerCase().includes(q),
     );
   }, [dash, busca]);
 
@@ -128,7 +150,7 @@ function AdminPage() {
     setDash(null);
   }
 
-  async function gerarFinal(id: string) {
+  async function baixarPdfFinal(id: string) {
     if (!session) return;
     setBusyId(id);
     setErro("");
@@ -141,7 +163,9 @@ function AdminPage() {
       const a = document.createElement("a");
       a.href = r.pdf;
       a.download = r.filename;
+      document.body.appendChild(a);
       a.click();
+      a.remove();
       await carregar(session);
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Erro ao gerar PDF");
@@ -175,7 +199,7 @@ function AdminPage() {
           </p>
           <h1 className="mt-2 text-2xl font-bold text-slate-900">Painel admin</h1>
           <p className="mt-2 text-sm text-slate-500">
-            Acesso restrito para gerenciar pr├®vias e emitir o PDF final.
+            Leads, PDF final e contato via WhatsApp.
           </p>
           <label className="mt-6 block text-sm font-medium text-slate-700">
             Senha
@@ -184,8 +208,8 @@ function AdminPage() {
               autoFocus
               value={senha}
               onChange={(e) => setSenha(e.target.value)}
-              className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-slate-900 outline-none ring-[#00995D]/30 focus:ring-2"
-              placeholder="ÔÇóÔÇóÔÇóÔÇóÔÇóÔÇóÔÇóÔÇó"
+              className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-slate-900 outline-none focus:ring-2 focus:ring-[#00995D]/30"
+              placeholder="••••••••"
             />
           </label>
           {erroLogin ? <p className="mt-3 text-sm text-red-600">{erroLogin}</p> : null}
@@ -194,7 +218,7 @@ function AdminPage() {
             disabled={loadingLogin || !senha}
             className="mt-6 w-full rounded-lg bg-[#00995D] py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50"
           >
-            {loadingLogin ? "EntrandoÔÇª" : "Entrar"}
+            {loadingLogin ? "Entrando…" : "Entrar"}
           </button>
         </form>
       </div>
@@ -206,12 +230,12 @@ function AdminPage() {
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900">
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-4">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-4">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-400">
               Meu Atestado
             </p>
-            <h1 className="text-lg font-bold">Painel administrativo</h1>
+            <h1 className="text-lg font-bold">Leads & entrega</h1>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -232,7 +256,7 @@ function AdminPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-6">
+      <main className="mx-auto max-w-5xl px-4 py-6">
         {erro ? (
           <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {erro}
@@ -241,14 +265,14 @@ function AdminPage() {
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {[
-            { l: "Pr├®vias geradas", v: stats?.totalPreviews ?? "ÔÇö" },
-            { l: "Hoje", v: stats?.previewsHoje ?? "ÔÇö" },
-            { l: "PDF final / pago", v: stats?.pagos ?? "ÔÇö" },
-            { l: "Entregues", v: stats?.entregues ?? "ÔÇö" },
+            { l: "Leads", v: stats?.totalPreviews ?? "—" },
+            { l: "Hoje", v: stats?.previewsHoje ?? "—" },
+            { l: "Pagos", v: stats?.pagos ?? "—" },
+            { l: "Entregues", v: stats?.entregues ?? "—" },
           ].map((c) => (
             <div key={c.l} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
               <p className="text-xs font-medium uppercase tracking-wide text-slate-400">{c.l}</p>
-              <p className="mt-1 text-3xl font-bold tabular-nums">{loadingDash ? "ÔÇª" : c.v}</p>
+              <p className="mt-1 text-3xl font-bold tabular-nums">{loadingDash ? "…" : c.v}</p>
             </div>
           ))}
         </div>
@@ -256,116 +280,144 @@ function AdminPage() {
         <div className="mt-6 flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setTab("solicitacoes")}
+            onClick={() => setTab("leads")}
             className={`rounded-lg px-4 py-2 text-sm font-semibold ${
-              tab === "solicitacoes" ? "bg-[#00995D] text-white" : "bg-white text-slate-700 border"
+              tab === "leads" ? "bg-[#00995D] text-white" : "border bg-white text-slate-700"
             }`}
           >
-            Solicita├º├Áes
+            Leads ({leads.length})
           </button>
           <button
             type="button"
             onClick={() => setTab("acessos")}
             className={`rounded-lg px-4 py-2 text-sm font-semibold ${
-              tab === "acessos" ? "bg-[#00995D] text-white" : "bg-white text-slate-700 border"
+              tab === "acessos" ? "bg-[#00995D] text-white" : "border bg-white text-slate-700"
             }`}
           >
             Acessos ({stats?.totalAcessos ?? 0})
           </button>
-          {tab === "solicitacoes" ? (
+          {tab === "leads" ? (
             <input
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
-              placeholder="Buscar nome, CPF, CID, hospitalÔÇª"
+              placeholder="Buscar nome, telefone, CPF, e-mail…"
               className="ml-auto min-w-[220px] flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[#00995D]/30"
             />
           ) : null}
         </div>
 
-        {tab === "solicitacoes" ? (
-          <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-            <div className="overflow-x-auto">
-              <table className="min-w-full text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                  <tr>
-                    <th className="px-4 py-3 font-semibold">Quando</th>
-                    <th className="px-4 py-3 font-semibold">Paciente</th>
-                    <th className="px-4 py-3 font-semibold">Hospital</th>
-                    <th className="px-4 py-3 font-semibold">CID / Dias</th>
-                    <th className="px-4 py-3 font-semibold">Status</th>
-                    <th className="px-4 py-3 font-semibold">A├º├Áes</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filtradas.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="px-4 py-10 text-center text-slate-400">
-                        Nenhuma pr├®via registrada ainda.
-                      </td>
-                    </tr>
-                  ) : (
-                    filtradas.map((s) => (
-                      <tr key={s.id} className="border-t border-slate-100 align-top">
-                        <td className="px-4 py-3 whitespace-nowrap text-slate-600">
-                          {formatarData(s.criadoEm)}
-                          {s.ip ? (
-                            <div className="mt-0.5 text-[11px] text-slate-400">IP {s.ip}</div>
-                          ) : null}
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="font-semibold text-slate-900">{s.paciente}</div>
-                          <div className="text-xs text-slate-500">{formatarCpf(s.cpf)}</div>
-                        </td>
-                        <td className="px-4 py-3 text-slate-700">{s.hospitalNome}</td>
-                        <td className="px-4 py-3">
-                          <div className="font-medium">{s.cid}</div>
-                          <div className="text-xs text-slate-500">{s.diasAfastamento} dia(s)</div>
-                        </td>
-                        <td className="px-4 py-3">
+        {tab === "leads" ? (
+          <div className="mt-4 space-y-3">
+            {leads.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-12 text-center text-slate-400">
+                Nenhum lead ainda. Assim que alguém preencher o formulário, aparece aqui.
+              </div>
+            ) : (
+              leads.map((s) => {
+                const zap = linkZapLead(s);
+                return (
+                  <article
+                    key={s.id}
+                    className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="text-lg font-bold text-slate-900">{s.paciente}</h2>
                           <span
-                            className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${statusClass(s.status)}`}
+                            className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusClass(s.status)}`}
                           >
                             {statusLabel(s.status)}
                           </span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex flex-col gap-1.5 sm:min-w-[160px]">
-                            <button
-                              type="button"
-                              disabled={busyId === s.id}
-                              onClick={() => gerarFinal(s.id)}
-                              className="rounded-md bg-[#00995D] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
-                            >
-                              {busyId === s.id ? "GerandoÔÇª" : "Gerar PDF final"}
-                            </button>
-                            {s.status !== "entregue" ? (
-                              <button
-                                type="button"
-                                disabled={busyId === s.id}
-                                onClick={() => marcar(s.id, "entregue")}
-                                className="rounded-md border border-slate-200 px-3 py-1.5 text-xs font-medium hover:bg-slate-50"
-                              >
-                                Marcar entregue
-                              </button>
-                            ) : null}
-                            {s.status === "preview" ? (
-                              <button
-                                type="button"
-                                disabled={busyId === s.id}
-                                onClick={() => marcar(s.id, "pago")}
-                                className="rounded-md border border-slate-200 px-3 py-1.5 text-xs font-medium hover:bg-slate-50"
-                              >
-                                Marcar pago
-                              </button>
-                            ) : null}
+                        </div>
+                        <p className="mt-1 text-sm text-slate-500">{formatarData(s.criadoEm)}</p>
+                      </div>
+                      <div className="text-right text-sm text-slate-600">
+                        <div>{s.hospitalNome}</div>
+                        {s.cid ? (
+                          <div className="text-xs text-slate-400">
+                            {s.cid}
+                            {s.diasAfastamento ? ` · ${s.diasAfastamento} dia(s)` : ""}
                           </div>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
+                        ) : (
+                          <div className="text-xs text-amber-600">Ainda sem prévia gerada</div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mt-3 grid gap-1 text-sm text-slate-700 sm:grid-cols-2">
+                      <div>
+                        <span className="text-slate-400">CPF:</span> {formatarCpf(s.cpf)}
+                      </div>
+                      <div>
+                        <span className="text-slate-400">Tel:</span> {formatarTel(s.telefone)}
+                      </div>
+                      <div className="sm:col-span-2">
+                        <span className="text-slate-400">E-mail:</span> {s.email || "—"}
+                      </div>
+                      {s.doenca ? (
+                        <div className="sm:col-span-2">
+                          <span className="text-slate-400">Motivo:</span> {s.doenca}
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div className="mt-4 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={busyId === s.id || !s.temPdf}
+                        onClick={() => baixarPdfFinal(s.id)}
+                        title={
+                          s.temPdf
+                            ? "Baixar PDF final sem marca d'água"
+                            : "Lead ainda não gerou a prévia"
+                        }
+                        className="rounded-lg bg-[#00995D] px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        {busyId === s.id ? "Gerando PDF…" : "Baixar PDF final"}
+                      </button>
+
+                      {zap ? (
+                        <a
+                          href={zap}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center justify-center rounded-lg bg-[#25D366] px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90"
+                        >
+                          Chamar no WhatsApp
+                        </a>
+                      ) : (
+                        <span className="inline-flex items-center rounded-lg border border-slate-200 px-4 py-2.5 text-sm text-slate-400">
+                          Sem telefone
+                        </span>
+                      )}
+
+                      {s.status !== "pago" && s.status !== "entregue" ? (
+                        <button
+                          type="button"
+                          disabled={busyId === s.id}
+                          onClick={() => marcar(s.id, "pago")}
+                          className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium hover:bg-slate-50"
+                        >
+                          Marcar pago
+                        </button>
+                      ) : null}
+
+                      {s.status !== "entregue" ? (
+                        <button
+                          type="button"
+                          disabled={busyId === s.id}
+                          onClick={() => marcar(s.id, "entregue")}
+                          className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium hover:bg-slate-50"
+                        >
+                          Marcar entregue
+                        </button>
+                      ) : null}
+                    </div>
+                  </article>
+                );
+              })
+            )}
           </div>
         ) : (
           <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -374,7 +426,7 @@ function AdminPage() {
                 <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                   <tr>
                     <th className="px-4 py-3 font-semibold">Quando</th>
-                    <th className="px-4 py-3 font-semibold">P├ígina</th>
+                    <th className="px-4 py-3 font-semibold">Página</th>
                     <th className="px-4 py-3 font-semibold">Etapa</th>
                     <th className="px-4 py-3 font-semibold">IP</th>
                   </tr>
@@ -383,12 +435,12 @@ function AdminPage() {
                   {dash && "acessos" in dash && dash.acessos.length > 0 ? (
                     dash.acessos.map((a) => (
                       <tr key={a.id} className="border-t border-slate-100">
-                        <td className="px-4 py-3 whitespace-nowrap text-slate-600">
+                        <td className="whitespace-nowrap px-4 py-3 text-slate-600">
                           {formatarData(a.em)}
                         </td>
                         <td className="px-4 py-3 font-medium">{a.path}</td>
-                        <td className="px-4 py-3 text-slate-500">{a.step ?? "ÔÇö"}</td>
-                        <td className="px-4 py-3 text-slate-500">{a.ip ?? "ÔÇö"}</td>
+                        <td className="px-4 py-3 text-slate-500">{a.step ?? "—"}</td>
+                        <td className="px-4 py-3 text-slate-500">{a.ip ?? "—"}</td>
                       </tr>
                     ))
                   ) : (
@@ -403,10 +455,6 @@ function AdminPage() {
             </div>
           </div>
         )}
-
-        <p className="mt-6 text-xs text-slate-400">
-          PDF final: sem marca d&apos;├ígua e com metadados Meu Atestado (Producer/Creator limpos).
-        </p>
       </main>
     </div>
   );

@@ -41,6 +41,8 @@ export type SolicitacaoAdmin = {
   status: SolicitacaoStatus;
   paciente: string;
   cpf: string;
+  telefone: string;
+  email: string;
   hospitalId: string;
   cid: string;
   doenca: string;
@@ -142,13 +144,47 @@ export async function salvarSolicitacao(
 ): Promise<SolicitacaoAdmin> {
   const store = await hydrate();
   const agora = new Date().toISOString();
+  const cpf = dados.cpf.replace(/\D/g, "");
+
+  // Atualiza lead existente do mesmo CPF (evita duplicar)
+  const idxExistente = store.solicitacoes.findIndex((s) => s.cpf.replace(/\D/g, "") === cpf);
+  if (idxExistente >= 0) {
+    const prev = store.solicitacoes[idxExistente];
+    const registro: SolicitacaoAdmin = {
+      ...prev,
+      atualizadoEm: agora,
+      status: dados.status ?? prev.status,
+      paciente: dados.paciente,
+      cpf,
+      telefone: dados.telefone || prev.telefone || "",
+      email: dados.email || prev.email || "",
+      hospitalId: dados.hospitalId || prev.hospitalId,
+      cid: dados.cid || prev.cid,
+      doenca: dados.doenca || prev.doenca,
+      dataInicio: dados.dataInicio || prev.dataInicio,
+      dataFim: dados.dataFim || prev.dataFim,
+      diasAfastamento: dados.diasAfastamento || prev.diasAfastamento,
+      tokenValidacao: dados.tokenValidacao || prev.tokenValidacao,
+      validacaoUrl: dados.validacaoUrl || prev.validacaoUrl,
+      ip: dados.ip || prev.ip,
+      userAgent: dados.userAgent || prev.userAgent,
+      input: dados.input ?? prev.input,
+    };
+    store.solicitacoes.splice(idxExistente, 1);
+    store.solicitacoes.unshift(registro);
+    await saveDisk(store);
+    return registro;
+  }
+
   const registro: SolicitacaoAdmin = {
     id: randomBytes(10).toString("hex"),
     criadoEm: agora,
     atualizadoEm: agora,
     status: dados.status ?? "preview",
     paciente: dados.paciente,
-    cpf: dados.cpf,
+    cpf,
+    telefone: dados.telefone || "",
+    email: dados.email || "",
     hospitalId: dados.hospitalId,
     cid: dados.cid,
     doenca: dados.doenca,
@@ -165,6 +201,56 @@ export async function salvarSolicitacao(
   if (store.solicitacoes.length > MAX_SOLICITACOES) store.solicitacoes.length = MAX_SOLICITACOES;
   await saveDisk(store);
   return registro;
+}
+
+/** Lead parcial (formulário de dados pessoais, antes da prévia). */
+export async function salvarLeadParcial(dados: {
+  paciente: string;
+  cpf: string;
+  telefone: string;
+  email: string;
+  hospitalId?: string;
+  ip?: string;
+  userAgent?: string;
+}): Promise<SolicitacaoAdmin> {
+  const cpf = dados.cpf.replace(/\D/g, "");
+  return salvarSolicitacao({
+    paciente: dados.paciente.trim(),
+    cpf,
+    telefone: dados.telefone.replace(/\D/g, ""),
+    email: dados.email.trim(),
+    hospitalId: dados.hospitalId || "",
+    cid: "",
+    doenca: "",
+    dataInicio: "",
+    dataFim: "",
+    diasAfastamento: 0,
+    tokenValidacao: "",
+    validacaoUrl: "",
+    ip: dados.ip,
+    userAgent: dados.userAgent,
+    status: "preview",
+    input: {
+      tipoAtestado: "Atestado para Trabalho",
+      cid: "A09",
+      doenca: "",
+      dataInicio: new Date().toISOString().slice(0, 10),
+      dataFim: new Date().toISOString().slice(0, 10),
+      diasAfastamento: 1,
+      nome: dados.paciente.trim(),
+      cpf,
+      hospitalId: dados.hospitalId || "",
+      unidadeSelecionada: {
+        nome: "",
+        endereco: "",
+        bairro: "",
+        cidade: "",
+        uf: "",
+        cep: "",
+        telefone: "",
+      },
+    },
+  });
 }
 
 export async function listarSolicitacoes(): Promise<SolicitacaoAdmin[]> {

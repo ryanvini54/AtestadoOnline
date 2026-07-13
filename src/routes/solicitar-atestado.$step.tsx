@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { gerarPreview } from "@/lib/atestado.functions";
-import { adminRegistrarAcesso } from "@/lib/admin.functions";
+import { adminRegistrarAcesso, adminCapturarLead } from "@/lib/admin.functions";
 import { buscarClinicas, type Clinica } from "@/lib/clinicas.functions";
 import { consultarCpf } from "@/lib/cpf.functions";
 import { MOTIVOS_SAUDE, type MotivoSaude } from "@/lib/cid-categorias";
@@ -373,6 +373,8 @@ function Page() {
           nome: form.nome,
           dataNascimento: dataBrParaIso(form.dataNascimento),
           cpf: form.cpf,
+          email: form.email,
+          telefone: form.telefone,
           rua: form.rua,
           numero: form.numero,
           cepPaciente: form.cep,
@@ -433,6 +435,19 @@ function Page() {
             : addDiasIso(f.dataInicio, f.diasAfastamento - 1),
       }));
       goToStep(6);
+      return;
+    }
+    if (step === 3) {
+      void adminCapturarLead({
+        data: {
+          nome: form.nome,
+          cpf: form.cpf,
+          telefone: form.telefone,
+          email: form.email,
+          hospitalId: form.hospitalId,
+        },
+      }).catch(() => {});
+      goToStep(4);
       return;
     }
     if (step < TOTAL_ETAPAS) goToStep(step + 1);

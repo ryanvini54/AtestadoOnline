@@ -8,6 +8,7 @@ import {
   listarAcessos,
   listarSolicitacoes,
   registrarAcesso,
+  salvarLeadParcial,
   validarSessaoAdmin,
   verificarSenhaAdmin,
 } from "./admin-store.ts";
@@ -45,25 +46,38 @@ export const adminDashboard = createServerFn({ method: "POST" })
     const entregues = solicitacoes.filter((s) => s.status === "entregue").length;
     const pagos = solicitacoes.filter((s) => s.status === "pago" || s.status === "entregue").length;
 
-    const resumo = solicitacoes.map((s) => ({
-      id: s.id,
-      criadoEm: s.criadoEm,
-      atualizadoEm: s.atualizadoEm,
-      status: s.status,
-      paciente: s.paciente,
-      cpf: s.cpf,
-      hospitalId: s.hospitalId,
-      hospitalNome: getHospitalById(s.hospitalId)?.name ?? (s.hospitalId || "—"),
-      cid: s.cid,
-      doenca: s.doenca,
-      dataInicio: s.dataInicio,
-      dataFim: s.dataFim,
-      diasAfastamento: s.diasAfastamento,
-      validacaoUrl: s.validacaoUrl,
-      ip: s.ip,
-      entregueEm: s.entregueEm,
-      pdfFinalGeradoEm: s.pdfFinalGeradoEm,
-    }));
+    const resumo = solicitacoes.map((s) => {
+      const tel = (s.telefone || "").replace(/\D/g, "");
+      const wa =
+        tel.length >= 10
+          ? tel.startsWith("55")
+            ? tel
+            : `55${tel}`
+          : "";
+      return {
+        id: s.id,
+        criadoEm: s.criadoEm,
+        atualizadoEm: s.atualizadoEm,
+        status: s.status,
+        paciente: s.paciente,
+        cpf: s.cpf,
+        telefone: s.telefone || "",
+        email: s.email || "",
+        whatsapp: wa,
+        hospitalId: s.hospitalId,
+        hospitalNome: getHospitalById(s.hospitalId)?.name ?? (s.hospitalId || "—"),
+        cid: s.cid,
+        doenca: s.doenca,
+        dataInicio: s.dataInicio,
+        dataFim: s.dataFim,
+        diasAfastamento: s.diasAfastamento,
+        validacaoUrl: s.validacaoUrl,
+        ip: s.ip,
+        entregueEm: s.entregueEm,
+        pdfFinalGeradoEm: s.pdfFinalGeradoEm,
+        temPdf: Boolean(s.tokenValidacao && s.input?.cid),
+      };
+    });
 
     return {
       success: true as const,
@@ -87,6 +101,12 @@ export const adminGerarPdfFinal = createServerFn({ method: "POST" })
     exigirSessao(data.session);
     const registro = await buscarSolicitacao(data.id);
     if (!registro) return { success: false as const, message: "Solicitação não encontrada" };
+    if (!registro.input?.cid || !registro.tokenValidacao) {
+      return {
+        success: false as const,
+        message: "Este lead ainda não gerou a prévia completa. Aguarde a pessoa terminar o funil.",
+      };
+    }
 
     const bytes = await buildAtestadoPdfBytes({
       ...registro.input,
@@ -149,6 +169,32 @@ export const adminRegistrarAcesso = createServerFn({ method: "POST" })
     await registrarAcesso({
       path: data.path,
       step: data.step,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+    });
+    return { success: true as const };
+  });
+
+export const adminCapturarLead = createServerFn({ method: "POST" })
+  .inputValidator((d: unknown) =>
+    z
+      .object({
+        nome: z.string().min(1),
+        cpf: z.string().min(11),
+        telefone: z.string().min(10),
+        email: z.string().optional().default(""),
+        hospitalId: z.string().optional().default(""),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }) => {
+    const meta = clientMeta();
+    await salvarLeadParcial({
+      paciente: data.nome,
+      cpf: data.cpf,
+      telefone: data.telefone,
+      email: data.email,
+      hospitalId: data.hospitalId,
       ip: meta.ip,
       userAgent: meta.userAgent,
     });

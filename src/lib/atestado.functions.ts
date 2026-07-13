@@ -36,6 +36,8 @@ const schema = z.object({
   nome: z.string().min(1),
   dataNascimento: z.string().optional().default(""),
   cpf: z.string().min(1),
+  email: z.string().optional().default(""),
+  telefone: z.string().optional().default(""),
   rua: z.string().optional().default(""),
   numero: z.string().optional().default(""),
   cepPaciente: z.string().optional().default(""),
@@ -101,6 +103,8 @@ export const gerarPreview = createServerFn({ method: "POST" })
     await salvarSolicitacao({
       paciente: data.nome.trim(),
       cpf: data.cpf.replace(/\D/g, ""),
+      telefone: data.telefone.replace(/\D/g, ""),
+      email: data.email.trim(),
       hospitalId: data.hospitalId || "",
       cid: data.cid,
       doenca: textoDoencaNoAtestado(data.doenca, data.cid),
