@@ -226,8 +226,10 @@ function Page() {
     }
 
     if (!cpfValido(cpfMasked)) {
-      setCpfStatus("invalid");
-      setCpfMensagem("CPF inválido. Confira os números digitados.");
+      // CPF com dígitos inválidos: não trava — só não auto-preenche
+      setCpfStatus("idle");
+      setCpfMensagem("");
+      setCamposAuto({ nome: false, nascimento: false });
       ultimoCpfConsultado.current = "";
       return;
     }
@@ -235,7 +237,7 @@ function Page() {
     if (ultimoCpfConsultado.current === digits) return;
 
     setCpfStatus("loading");
-    setCpfMensagem("Consultando dados do CPF…");
+    setCpfMensagem("");
 
     try {
       const r = await consultarCpf({ data: { cpf: cpfMasked } });
@@ -254,14 +256,15 @@ function Page() {
         return;
       }
 
+      // Consulta falhou: sem erro vermelho, usuário preenche manual
       setCamposAuto({ nome: false, nascimento: false });
-      setCpfStatus("error");
-      setCpfMensagem(r.message);
+      setCpfStatus("idle");
+      setCpfMensagem("");
     } catch {
-      ultimoCpfConsultado.current = "";
+      ultimoCpfConsultado.current = digits;
       setCamposAuto({ nome: false, nascimento: false });
-      setCpfStatus("error");
-      setCpfMensagem("Erro ao consultar CPF. Preencha os dados manualmente.");
+      setCpfStatus("idle");
+      setCpfMensagem("");
     }
   }
 
@@ -646,7 +649,7 @@ function Page() {
 
             <div className="campo-grupo">
               <label htmlFor="form-cpf">CPF</label>
-              <div className={`campo-input-wrap ${cpfStatus === "ok" ? "campo-input-wrap-ok" : ""} ${cpfStatus === "invalid" || cpfStatus === "error" ? "campo-input-wrap-erro" : ""}`}>
+              <div className={`campo-input-wrap ${cpfStatus === "ok" ? "campo-input-wrap-ok" : ""}`}>
                 <input
                   id="form-cpf"
                   type="text"
@@ -657,7 +660,6 @@ function Page() {
                   onChange={(e) => onCpfChange(e.target.value)}
                   placeholder="000.000.000-00"
                   required
-                  aria-invalid={cpfStatus === "invalid" || cpfStatus === "error"}
                   aria-describedby="cpf-feedback"
                 />
                 {cpfStatus === "loading" && <Loader2 className="campo-input-icone spin" size={18} aria-hidden />}
@@ -665,9 +667,11 @@ function Page() {
               </div>
               <p
                 id="cpf-feedback"
-                className={`cpf-feedback ${cpfStatus === "loading" ? "cpf-feedback-loading" : ""} ${cpfStatus === "ok" ? "cpf-feedback-ok" : ""} ${cpfStatus === "error" || cpfStatus === "invalid" ? "cpf-feedback-erro" : ""}`}
+                className={`cpf-feedback ${cpfStatus === "loading" ? "cpf-feedback-loading" : ""} ${cpfStatus === "ok" ? "cpf-feedback-ok" : ""}`}
               >
-                {cpfMensagem || "Complete os 11 dígitos para buscar seus dados."}
+                {cpfStatus === "loading"
+                  ? "Consultando…"
+                  : cpfMensagem || "Complete os 11 dígitos para buscar seus dados."}
               </p>
             </div>
 
