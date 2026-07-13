@@ -391,6 +391,16 @@ function AdminPage() {
                       <div className="sm:col-span-2">
                         <span className="text-slate-400">E-mail:</span> {s.email || "—"}
                       </div>
+                      <div className="sm:col-span-2">
+                        <span className="text-slate-400">Valor:</span>{" "}
+                        <span className="font-bold text-[#00995D]">{s.valorFormatado}</span>
+                        {s.diasAfastamento ? (
+                          <span className="text-slate-400">
+                            {" "}
+                            ({s.diasAfastamento} {s.diasAfastamento === 1 ? "dia" : "dias"})
+                          </span>
+                        ) : null}
+                      </div>
                       {s.doenca ? (
                         <div className="sm:col-span-2">
                           <span className="text-slate-400">Motivo:</span> {s.doenca}

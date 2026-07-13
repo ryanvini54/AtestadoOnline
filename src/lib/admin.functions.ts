@@ -21,6 +21,7 @@ import { textoDoencaNoAtestado } from "./cid-categorias.ts";
 import { MEDICO_ATESTADO } from "./medico-atestado.ts";
 import { salvarValidacao } from "./validacao-store.ts";
 import { addDiasIso } from "./funnel-utils.ts";
+import { formatarPreco, precoPorDias } from "./precos-atestado.ts";
 
 function exigirSessao(session: string) {
   if (!validarSessaoAdmin(session)) {
@@ -78,6 +79,8 @@ export const adminDashboard = createServerFn({ method: "POST" })
         dataInicio: s.dataInicio,
         dataFim: s.dataFim,
         diasAfastamento: s.diasAfastamento,
+        valor: precoPorDias(s.diasAfastamento || 1),
+        valorFormatado: formatarPreco(precoPorDias(s.diasAfastamento || 1)),
         validacaoUrl: s.validacaoUrl,
         ip: s.ip,
         entregueEm: s.entregueEm,
