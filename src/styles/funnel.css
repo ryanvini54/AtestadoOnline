@@ -6,7 +6,13 @@
   justify-content: center;
   background: linear-gradient(180deg, #f0fdf4 0%, #dcfce7 100%);
   padding: 1.25rem 1rem;
+  padding-top: max(1.25rem, env(safe-area-inset-top));
+  padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+  padding-left: max(1rem, env(safe-area-inset-left));
+  padding-right: max(1rem, env(safe-area-inset-right));
   transition: background 0.35s ease;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .funnel-theme-green {

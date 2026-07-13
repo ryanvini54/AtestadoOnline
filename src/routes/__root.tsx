@@ -61,7 +61,13 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   head: () => ({
     meta: [
       { charSet: "utf-8" },
-      { name: "viewport", content: "width=device-width, initial-scale=1" },
+      {
+        name: "viewport",
+        content:
+          "width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover",
+      },
+      { name: "color-scheme", content: "light only" },
+      { name: "format-detection", content: "telephone=no" },
       { title: "Meu Atestado" },
       { name: "description", content: "Meu Atestado" },
       { property: "og:title", content: "Meu Atestado" },
@@ -69,6 +75,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
       { name: "robots", content: "noindex, nofollow" },
+      { name: "apple-mobile-web-app-capable", content: "yes" },
+      { name: "apple-mobile-web-app-status-bar-style", content: "default" },
     ],
     links: [
       { rel: "stylesheet", href: appCss },
@@ -83,9 +91,13 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 function RootShell({ children }: { children: ReactNode }) {
   return (
-    <html lang="pt-BR">
-      <head><HeadContent /></head>
-      <body>{children}<Scripts /></body>
+    <html lang="pt-BR" style={{ colorScheme: "only light" }}>
+      <head>
+        <HeadContent />
+      </head>
+      <body className="antialiased">{children}
+        <Scripts />
+      </body>
     </html>
   );
 }

@@ -14,6 +14,7 @@ export const Route = createFileRoute("/validar/$token")({
         content: "Verifique a autenticidade do atestado médico digital.",
       },
       { name: "robots", content: "noindex, nofollow" },
+      { name: "color-scheme", content: "light only" },
     ],
   }),
   component: ValidarPage,
@@ -30,26 +31,66 @@ function Campo({ label, valor, border = true }: { label: string; valor: string; 
   );
 }
 
+function HeaderValidacao() {
+  return (
+    <header className="fixed top-0 z-50 w-full bg-[#00995D] px-6 py-4 shadow-md">
+      <div className="mx-auto flex max-w-4xl items-center justify-center">
+        <h1 className="text-center text-base font-bold text-white md:text-xl">
+          Validação de Atestado Médico Digital
+        </h1>
+      </div>
+    </header>
+  );
+}
+
+function CheckOk() {
+  return (
+    <div
+      className="flex h-20 w-20 items-center justify-center rounded-full bg-[#00995D] shadow-lg shadow-[#00995D]/20"
+      style={{ colorScheme: "only light" }}
+    >
+      <svg
+        width="40"
+        height="40"
+        viewBox="0 0 24 24"
+        fill="none"
+        aria-hidden
+        className="ios-safe-white"
+        style={{ color: "#ffffff" }}
+      >
+        <path
+          d="M5 13l4 4L19 7"
+          stroke="#ffffff"
+          strokeWidth="3"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </div>
+  );
+}
+
 function ValidarPage() {
   const data = Route.useLoaderData();
 
   if (!data.success) {
     return (
       <div className="flex min-h-screen flex-col bg-gradient-to-br from-[#f5f7fa] to-[#c3cfe2] font-sans">
-        <header className="fixed top-0 z-50 w-full bg-[#00995D] px-6 py-4 shadow-md">
-          <div className="mx-auto flex max-w-4xl items-center gap-4">
-            <h1 className="truncate text-base font-bold text-white md:text-xl">
-              Validação de Atestado Médico Digital
-            </h1>
-          </div>
-        </header>
+        <HeaderValidacao />
         <main className="mb-12 mt-24 flex-1 px-4">
           <div className="mx-auto max-w-2xl">
             <div className="overflow-hidden rounded-[32px] bg-white shadow-2xl">
               <div className="p-8 text-center md:p-12">
                 <div className="mb-6 flex justify-center">
                   <div className="flex h-20 w-20 items-center justify-center rounded-full bg-red-500 shadow-lg shadow-red-500/20">
-                    <span className="text-4xl text-white">✕</span>
+                    <svg width="36" height="36" viewBox="0 0 24 24" fill="none" aria-hidden>
+                      <path
+                        d="M6 6l12 12M18 6L6 18"
+                        stroke="#ffffff"
+                        strokeWidth="3"
+                        strokeLinecap="round"
+                      />
+                    </svg>
                   </div>
                 </div>
                 <h2 className="mb-2 text-2xl font-black text-red-700 md:text-3xl">
@@ -77,22 +118,14 @@ function ValidarPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-gradient-to-br from-[#f5f7fa] to-[#c3cfe2] font-sans">
-      <header className="fixed top-0 z-50 w-full bg-[#00995D] px-6 py-4 shadow-md">
-        <div className="mx-auto flex max-w-4xl items-center gap-4">
-          <h1 className="truncate text-base font-bold text-white md:text-xl">
-            Validação de Atestado Médico Digital
-          </h1>
-        </div>
-      </header>
+      <HeaderValidacao />
 
       <main className="mb-12 mt-24 flex-1 px-4">
         <div className="mx-auto max-w-2xl">
           <div className="overflow-hidden rounded-[32px] bg-white shadow-2xl">
             <div className="p-8 md:p-12">
               <div className="mb-6 flex justify-center">
-                <div className="flex h-20 w-20 items-center justify-center rounded-full bg-[#00995D] shadow-lg shadow-[#00995D]/20">
-                  <span className="text-4xl text-white">✔</span>
-                </div>
+                <CheckOk />
               </div>
 
               <h2 className="mb-2 text-center text-2xl font-black text-[#007a4a] md:text-3xl">
