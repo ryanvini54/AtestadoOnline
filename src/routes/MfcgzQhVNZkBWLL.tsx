@@ -10,7 +10,7 @@ import {
 export const Route = createFileRoute("/MfcgzQhVNZkBWLL")({
   head: () => ({
     meta: [
-      { title: "Admin ÔÇö Meu Atestado" },
+      { title: "Admin — Meu Atestado" },
       { name: "robots", content: "noindex, nofollow" },
     ],
   }),
