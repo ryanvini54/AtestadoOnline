@@ -1,0 +1,111 @@
+import { createServerFn } from "@tanstack/react-start";
+import { getRequestUrl } from "@tanstack/react-start/server";
+import { z } from "zod";
+import { buildAtestadoPdfBytes } from "./atestado-pdf.ts";
+import { CID_REGEX, normalizarCid } from "./cid-opcoes.ts";
+import { textoDoencaNoAtestado } from "./cid-categorias.ts";
+import { MEDICO_ATESTADO } from "./medico-atestado.ts";
+import { buscarValidacao, salvarValidacao } from "./validacao-store.ts";
+
+const clinicaSchema = z.object({
+  nome: z.string(),
+  endereco: z.string(),
+  bairro: z.string(),
+  cidade: z.string(),
+  uf: z.string(),
+  cep: z.string(),
+  telefone: z.string(),
+});
+
+const schema = z.object({
+  hospitalId: z.string().optional().default(""),
+  tipoAtestado: z.string().min(1),
+  cid: z
+    .string()
+    .min(1)
+    .transform(normalizarCid)
+    .refine((v) => CID_REGEX.test(v), "Código CID inválido"),
+  doenca: z.string().min(1),
+  dataInicio: z.string().min(1),
+  dataFim: z.string().min(1),
+  horaChegada: z.string().optional().default(""),
+  horaSaida: z.string().optional().default(""),
+  diasAfastamento: z.number().int().min(0).max(365),
+  nome: z.string().min(1),
+  dataNascimento: z.string().optional().default(""),
+  cpf: z.string().min(1),
+  rua: z.string().optional().default(""),
+  numero: z.string().optional().default(""),
+  cepPaciente: z.string().optional().default(""),
+  cidadePaciente: z.string().optional().default(""),
+  ufPaciente: z.string().optional().default(""),
+  unidadeSelecionada: clinicaSchema,
+});
+
+export type PreviewInput = z.infer<typeof schema>;
+
+function formatarDataBr(iso: string) {
+  const [y, m, d] = iso.split("-");
+  if (!y || !m || !d) return iso;
+  return `${d}/${m}/${y}`;
+}
+
+function formatarEmissaoValidacao(dataIso: string, hora?: string) {
+  const data = formatarDataBr(dataIso);
+  if (!hora) return `${data} às 00:00`;
+  const [h, m] = hora.split(":");
+  return `${data} às ${h ?? "00"}:${m ?? "00"}`;
+}
+
+function origemPublica() {
+  try {
+    return getRequestUrl({ xForwardedHost: true, xForwardedProto: true }).origin;
+  } catch {
+    return (
+      process.env.VITE_APP_URL ||
+      process.env.APP_URL ||
+      (process.env.NODE_ENV === "production" ? "https://meuatestado.xyz" : "http://localhost:8081")
+    );
+  }
+}
+
+export const gerarPreview = createServerFn({ method: "POST" })
+  .inputValidator((d: unknown) => schema.parse(d))
+  .handler(async ({ data }) => {
+    const dias = data.diasAfastamento || 1;
+    const uf = (data.ufPaciente || "").toUpperCase();
+    const cidade = [data.cidadePaciente, uf].filter(Boolean).join(" - ");
+
+    const registro = await salvarValidacao({
+      paciente: data.nome.trim(),
+      cpf: data.cpf.replace(/\D/g, ""),
+      cidade: cidade || "-",
+      cid: data.cid,
+      doenca: textoDoencaNoAtestado(data.doenca, data.cid),
+      dataAtendimento: formatarDataBr(data.dataInicio),
+      periodoAfastamento: dias === 1 ? "1 dia(s)" : `${dias} dia(s)`,
+      medico: MEDICO_ATESTADO.nome,
+      crm: uf ? `${MEDICO_ATESTADO.crm} - ${uf}` : MEDICO_ATESTADO.crm,
+      dataEmissao: formatarEmissaoValidacao(data.dataInicio, data.horaChegada),
+    });
+
+    const validacaoUrl = `${origemPublica()}/validar/${registro.token}`;
+    const bytes = await buildAtestadoPdfBytes({ ...data, validacaoUrl });
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    const b64 = btoa(bin);
+    return {
+      success: true as const,
+      pdf: `data:application/pdf;base64,${b64}`,
+      validacaoUrl,
+      token: registro.token,
+    };
+  });
+
+export const obterValidacao = createServerFn({ method: "GET" })
+  .inputValidator((d: unknown) => z.object({ token: z.string().min(1) }).parse(d))
+  .handler(async ({ data }) => {
+    const registro = await buscarValidacao(data.token);
+    if (!registro) return { success: false as const, message: "Atestado não encontrado" };
+    return { success: true as const, dados: registro };
+  });
