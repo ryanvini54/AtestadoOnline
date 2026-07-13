@@ -42,12 +42,36 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
   useEffect(() => {
     reportLovableError(error, { boundary: "tanstack_root_error_component" });
   }, [error]);
+  useEffect(() => {
+    const msg = error?.message || "";
+    if (
+      !/Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i.test(
+        msg,
+      )
+    ) {
+      return;
+    }
+    try {
+      if (!sessionStorage.getItem("meuatestado:stale-chunk-reload")) {
+        sessionStorage.setItem("meuatestado:stale-chunk-reload", "1");
+        window.location.reload();
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [error]);
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
         <h1 className="text-xl font-semibold">Algo deu errado</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Se acabamos de atualizar o site, faça um refresh forçado (Ctrl+Shift+R).
+        </p>
         <button
-          onClick={() => { router.invalidate(); reset(); }}
+          onClick={() => {
+            router.invalidate();
+            reset();
+          }}
           className="mt-6 inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90"
         >
           Tentar novamente
