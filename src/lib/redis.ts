@@ -1,22 +1,60 @@
 import { Redis } from "@upstash/redis";
 
+/**
+ * Acesso dinâmico evita que o bundler (Vite/Nitro) substitua
+ * process.env.UPSTASH_* por `undefined` no build da Vercel.
+ */
+function readEnv(key: string): string | undefined {
+  try {
+    const v = process.env[key];
+    if (typeof v !== "string") return undefined;
+    const t = v.trim().replace(/^["']|["']$/g, "");
+    return t || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function redisCredentials(): { url: string; token: string; source: string } | null {
+  const pairs: Array<[string, string, string]> = [
+    ["UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN", "upstash"],
+    ["KV_REST_API_URL", "KV_REST_API_TOKEN", "vercel-kv"],
+    ["UPSTASH_REDIS_URL", "UPSTASH_REDIS_TOKEN", "upstash-alt"],
+  ];
+
+  for (const [urlKey, tokenKey, source] of pairs) {
+    const url = readEnv(urlKey);
+    const token = readEnv(tokenKey);
+    if (url && token) return { url, token, source };
+  }
+  return null;
+}
+
 export function hasDurableRedis() {
-  return Boolean(
-    process.env.UPSTASH_REDIS_REST_URL?.trim() && process.env.UPSTASH_REDIS_REST_TOKEN?.trim(),
-  );
+  return redisCredentials() !== null;
+}
+
+export function redisEnvDebug() {
+  return {
+    upstashUrl: Boolean(readEnv("UPSTASH_REDIS_REST_URL")),
+    upstashToken: Boolean(readEnv("UPSTASH_REDIS_REST_TOKEN")),
+    kvUrl: Boolean(readEnv("KV_REST_API_URL")),
+    kvToken: Boolean(readEnv("KV_REST_API_TOKEN")),
+    connected: hasDurableRedis(),
+    source: redisCredentials()?.source ?? null,
+  };
 }
 
 let client: Redis | null | undefined;
 
 export function getRedis(): Redis | null {
   if (client !== undefined) return client;
-  const url = process.env.UPSTASH_REDIS_REST_URL?.trim();
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
-  if (!url || !token) {
+  const creds = redisCredentials();
+  if (!creds) {
     client = null;
     return null;
   }
-  client = new Redis({ url, token });
+  client = new Redis({ url: creds.url, token: creds.token });
   return client;
 }
 

@@ -22,7 +22,7 @@ import { MEDICO_ATESTADO } from "./medico-atestado.ts";
 import { salvarValidacao } from "./validacao-store.ts";
 import { addDiasIso } from "./funnel-utils.ts";
 import { formatarPreco, precoPorDias } from "./precos-atestado.ts";
-import { hasDurableRedis } from "./redis.ts";
+import { hasDurableRedis, redisEnvDebug } from "./redis.ts";
 
 function exigirSessao(session: string) {
   if (!validarSessaoAdmin(session)) {
@@ -93,6 +93,7 @@ export const adminDashboard = createServerFn({ method: "POST" })
     return {
       success: true as const,
       durableStorage: hasDurableRedis(),
+      redisDebug: redisEnvDebug(),
       stats: {
         totalPreviews: solicitacoes.length,
         previewsHoje,

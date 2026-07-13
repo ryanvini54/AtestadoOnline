@@ -270,10 +270,22 @@ function AdminPage() {
 
         {dash && "durableStorage" in dash && dash.durableStorage === false ? (
           <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-            <strong>Atenção:</strong> storage durável (Upstash Redis) não está configurado. Os leads
-            podem sumir entre deploys/instâncias. Configure{" "}
-            <code className="rounded bg-amber-100 px-1">UPSTASH_REDIS_REST_URL</code> e{" "}
-            <code className="rounded bg-amber-100 px-1">UPSTASH_REDIS_REST_TOKEN</code> na Vercel.
+            <strong>Atenção:</strong> Redis ainda não foi detectado neste deploy.
+            <ul className="mt-2 list-disc space-y-1 pl-5 text-xs">
+              <li>
+                Nomes exatos: <code>UPSTASH_REDIS_REST_URL</code> e{" "}
+                <code>UPSTASH_REDIS_REST_TOKEN</code>
+              </li>
+              <li>Ambiente: Production (não só Preview)</li>
+              <li>Depois de salvar as vars, faça Redeploy</li>
+            </ul>
+            {"redisDebug" in dash && dash.redisDebug ? (
+              <p className="mt-2 font-mono text-[11px] text-amber-800">
+                URL={dash.redisDebug.upstashUrl ? "ok" : "faltando"} · TOKEN=
+                {dash.redisDebug.upstashToken ? "ok" : "faltando"} · KV=
+                {dash.redisDebug.kvUrl && dash.redisDebug.kvToken ? "ok" : "não"}
+              </p>
+            ) : null}
           </div>
         ) : null}
 
