@@ -289,11 +289,19 @@ export async function atualizarSolicitacao(
 }
 
 export function adminPassword() {
-  return process.env.ADMIN_PASSWORD || "Jaogay123";
+  const raw = (process.env.ADMIN_PASSWORD || "Jaogay123").trim().replace(/^["']|["']$/g, "");
+  return raw || "Jaogay123";
 }
 
 function sessionSecret() {
-  return process.env.ADMIN_SESSION_SECRET || process.env.VALIDACAO_SECRET || adminPassword();
+  const raw = (
+    process.env.ADMIN_SESSION_SECRET ||
+    process.env.VALIDACAO_SECRET ||
+    adminPassword()
+  )
+    .trim()
+    .replace(/^["']|["']$/g, "");
+  return raw || adminPassword();
 }
 
 function b64url(buf: Buffer | string) {
@@ -329,7 +337,7 @@ export function validarSessaoAdmin(token: string | undefined | null): boolean {
 
 export function verificarSenhaAdmin(senha: string): boolean {
   const expected = Buffer.from(adminPassword());
-  const got = Buffer.from(senha);
+  const got = Buffer.from(senha.trim());
   if (expected.length !== got.length) return false;
   return timingSafeEqual(expected, got);
 }
