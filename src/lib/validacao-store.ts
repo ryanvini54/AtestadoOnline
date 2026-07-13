@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { listarSolicitacoes } from "./admin-store.ts";
 import { MEDICO_ATESTADO } from "./medico-atestado.ts";
+import { getRedis, REDIS_KEYS } from "./redis.ts";
 
 export type ValidacaoAtestado = {
   token: string;
@@ -80,12 +81,52 @@ async function saveDisk(store: StoreShape) {
 }
 
 async function hydrate(): Promise<StoreShape> {
+  const redis = getRedis();
+  if (redis) {
+    try {
+      const remote = await redis.get<StoreShape>(REDIS_KEYS.validacoes);
+      const store =
+        remote && remote.byToken && typeof remote.byToken === "object"
+          ? remote
+          : { byToken: {} };
+      g.__meuatestadoValidacoes = store;
+      return store;
+    } catch (err) {
+      console.error("[validacao-store] falha ao ler Redis", err);
+    }
+  }
+
   const mem = memory();
   if (Object.keys(mem.byToken).length === 0) {
     const disk = await loadDisk();
     if (disk) mem.byToken = disk.byToken;
   }
   return mem;
+}
+
+async function persistir(registro: ValidacaoAtestado) {
+  const store = await hydrate();
+  store.byToken[registro.token] = registro;
+  const keys = Object.keys(store.byToken);
+  if (keys.length > MAX_VALIDACOES) {
+    const ordenadas = keys
+      .map((k) => ({ k, em: store.byToken[k]?.criadoEm || "" }))
+      .sort((a, b) => a.em.localeCompare(b.em));
+    for (const { k } of ordenadas.slice(0, keys.length - MAX_VALIDACOES)) {
+      delete store.byToken[k];
+    }
+  }
+  g.__meuatestadoValidacoes = store;
+  const redis = getRedis();
+  if (redis) {
+    try {
+      await redis.set(REDIS_KEYS.validacoes, store);
+      return;
+    } catch (err) {
+      console.error("[validacao-store] falha ao gravar Redis", err);
+    }
+  }
+  await saveDisk(store);
 }
 
 function secret() {
@@ -140,21 +181,6 @@ function formatarDataBr(iso: string) {
   const [y, m, d] = iso.split("-");
   if (!y || !m || !d) return iso;
   return `${d}/${m}/${y}`;
-}
-
-async function persistir(registro: ValidacaoAtestado) {
-  const store = await hydrate();
-  store.byToken[registro.token] = registro;
-  const keys = Object.keys(store.byToken);
-  if (keys.length > MAX_VALIDACOES) {
-    const ordenadas = keys
-      .map((k) => ({ k, em: store.byToken[k]?.criadoEm || "" }))
-      .sort((a, b) => a.em.localeCompare(b.em));
-    for (const { k } of ordenadas.slice(0, keys.length - MAX_VALIDACOES)) {
-      delete store.byToken[k];
-    }
-  }
-  await saveDisk(store);
 }
 
 export async function salvarValidacao(

@@ -268,6 +268,15 @@ function AdminPage() {
           </div>
         ) : null}
 
+        {dash && "durableStorage" in dash && dash.durableStorage === false ? (
+          <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            <strong>Atenção:</strong> storage durável (Upstash Redis) não está configurado. Os leads
+            podem sumir entre deploys/instâncias. Configure{" "}
+            <code className="rounded bg-amber-100 px-1">UPSTASH_REDIS_REST_URL</code> e{" "}
+            <code className="rounded bg-amber-100 px-1">UPSTASH_REDIS_REST_TOKEN</code> na Vercel.
+          </div>
+        ) : null}
+
         {okMsg ? (
           <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
             {okMsg}

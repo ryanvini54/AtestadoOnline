@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { getRedis, REDIS_KEYS } from "./redis.ts";
 
 /** Espelho do payload de geração do PDF (evita ciclo com atestado.functions). */
 export type SolicitacaoInput = {
@@ -72,19 +73,22 @@ type StoreShape = {
   acessos: AcessoAdmin[];
 };
 
+function emptyStore(): StoreShape {
+  return { solicitacoes: [], acessos: [] };
+}
+
 const g = globalThis as typeof globalThis & {
   __meuatestadoAdmin?: StoreShape;
 };
 
 function memory(): StoreShape {
   if (!g.__meuatestadoAdmin) {
-    g.__meuatestadoAdmin = { solicitacoes: [], acessos: [] };
+    g.__meuatestadoAdmin = emptyStore();
   }
   return g.__meuatestadoAdmin;
 }
 
 function storePath() {
-  // Vercel: /tmp; local: data/admin
   const base = process.env.VERCEL ? "/tmp" : join(process.cwd(), "data", "admin");
   return { dir: base, file: join(base, "store.json") };
 }
@@ -107,11 +111,27 @@ async function saveDisk(store: StoreShape) {
     await mkdir(dir, { recursive: true });
     await writeFile(file, JSON.stringify(store), "utf8");
   } catch {
-    /* ambiente sem disco gravável */
+    /* sem disco */
   }
 }
 
+/** Sempre lê da fonte de verdade (Redis em produção). */
 async function hydrate(): Promise<StoreShape> {
+  const redis = getRedis();
+  if (redis) {
+    try {
+      const remote = await redis.get<StoreShape>(REDIS_KEYS.admin);
+      const store =
+        remote && Array.isArray(remote.solicitacoes) && Array.isArray(remote.acessos)
+          ? remote
+          : emptyStore();
+      g.__meuatestadoAdmin = store;
+      return store;
+    } catch (err) {
+      console.error("[admin-store] falha ao ler Redis", err);
+    }
+  }
+
   const mem = memory();
   if (mem.solicitacoes.length === 0 && mem.acessos.length === 0) {
     const disk = await loadDisk();
@@ -121,6 +141,20 @@ async function hydrate(): Promise<StoreShape> {
     }
   }
   return mem;
+}
+
+async function persist(store: StoreShape) {
+  g.__meuatestadoAdmin = store;
+  const redis = getRedis();
+  if (redis) {
+    try {
+      await redis.set(REDIS_KEYS.admin, store);
+      return;
+    } catch (err) {
+      console.error("[admin-store] falha ao gravar Redis", err);
+    }
+  }
+  await saveDisk(store);
 }
 
 const MAX_SOLICITACOES = 500;
@@ -134,7 +168,7 @@ export async function registrarAcesso(dados: Omit<AcessoAdmin, "id" | "em">) {
     ...dados,
   });
   if (store.acessos.length > MAX_ACESSOS) store.acessos.length = MAX_ACESSOS;
-  await saveDisk(store);
+  await persist(store);
 }
 
 export async function salvarSolicitacao(
@@ -146,15 +180,19 @@ export async function salvarSolicitacao(
   const agora = new Date().toISOString();
   const cpf = dados.cpf.replace(/\D/g, "");
 
-  // Atualiza lead existente do mesmo CPF (evita duplicar)
   const idxExistente = store.solicitacoes.findIndex((s) => s.cpf.replace(/\D/g, "") === cpf);
   if (idxExistente >= 0) {
     const prev = store.solicitacoes[idxExistente];
+    // Não regride status pago/entregue para preview
+    let status = dados.status ?? prev.status;
+    if ((prev.status === "entregue" || prev.status === "pago") && status === "preview") {
+      status = prev.status;
+    }
     const registro: SolicitacaoAdmin = {
       ...prev,
       atualizadoEm: agora,
-      status: dados.status ?? prev.status,
-      paciente: dados.paciente,
+      status,
+      paciente: dados.paciente || prev.paciente,
       cpf,
       telefone: dados.telefone || prev.telefone || "",
       email: dados.email || prev.email || "",
@@ -168,13 +206,13 @@ export async function salvarSolicitacao(
       validacaoUrl: dados.validacaoUrl || prev.validacaoUrl,
       ip: dados.ip || prev.ip,
       userAgent: dados.userAgent || prev.userAgent,
-      input: dados.input ?? prev.input,
+      input: dados.input?.cid ? dados.input : prev.input,
       pdfFinalGeradoEm: dados.pdfFinalGeradoEm ?? prev.pdfFinalGeradoEm,
       entregueEm: dados.entregueEm ?? prev.entregueEm,
     };
     store.solicitacoes.splice(idxExistente, 1);
     store.solicitacoes.unshift(registro);
-    await saveDisk(store);
+    await persist(store);
     return registro;
   }
 
@@ -203,7 +241,7 @@ export async function salvarSolicitacao(
   };
   store.solicitacoes.unshift(registro);
   if (store.solicitacoes.length > MAX_SOLICITACOES) store.solicitacoes.length = MAX_SOLICITACOES;
-  await saveDisk(store);
+  await persist(store);
   return registro;
 }
 
@@ -233,7 +271,7 @@ export async function salvarLeadParcial(dados: {
     validacaoUrl: "",
     ip: dados.ip,
     userAgent: dados.userAgent,
-    status: "preview",
+    // status omitido → preserva pago/entregue no upsert
     input: {
       tipoAtestado: "Atestado para Trabalho",
       cid: "A09",
@@ -284,7 +322,7 @@ export async function atualizarSolicitacao(
     ...patch,
     atualizadoEm: new Date().toISOString(),
   };
-  await saveDisk(store);
+  await persist(store);
   return store.solicitacoes[idx];
 }
 
