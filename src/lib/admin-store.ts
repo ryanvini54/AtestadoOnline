@@ -169,6 +169,8 @@ export async function salvarSolicitacao(
       ip: dados.ip || prev.ip,
       userAgent: dados.userAgent || prev.userAgent,
       input: dados.input ?? prev.input,
+      pdfFinalGeradoEm: dados.pdfFinalGeradoEm ?? prev.pdfFinalGeradoEm,
+      entregueEm: dados.entregueEm ?? prev.entregueEm,
     };
     store.solicitacoes.splice(idxExistente, 1);
     store.solicitacoes.unshift(registro);
@@ -196,6 +198,8 @@ export async function salvarSolicitacao(
     ip: dados.ip,
     userAgent: dados.userAgent,
     input: dados.input,
+    pdfFinalGeradoEm: dados.pdfFinalGeradoEm,
+    entregueEm: dados.entregueEm,
   };
   store.solicitacoes.unshift(registro);
   if (store.solicitacoes.length > MAX_SOLICITACOES) store.solicitacoes.length = MAX_SOLICITACOES;

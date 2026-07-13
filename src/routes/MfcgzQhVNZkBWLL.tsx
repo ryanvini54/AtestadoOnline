@@ -1,11 +1,15 @@
 ﻿import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  adminCriarManual,
   adminDashboard,
   adminGerarPdfFinal,
   adminLogin,
   adminMarcarStatus,
 } from "@/lib/admin.functions";
+import { HOSPITALS } from "@/lib/hospitais";
+import { MOTIVOS_SAUDE } from "@/lib/cid-categorias";
+import { UFS, mascaraCep, mascaraCpf, mascaraTelefone } from "@/lib/funnel-utils";
 
 export const Route = createFileRoute("/MfcgzQhVNZkBWLL")({
   head: () => ({
@@ -82,8 +86,9 @@ function AdminPage() {
   const [loadingDash, setLoadingDash] = useState(false);
   const [erro, setErro] = useState("");
   const [busca, setBusca] = useState("");
-  const [tab, setTab] = useState<"leads" | "acessos">("leads");
+  const [tab, setTab] = useState<"leads" | "manual" | "acessos">("leads");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [okMsg, setOkMsg] = useState("");
 
   useEffect(() => {
     const saved = sessionStorage.getItem(SESSION_KEY);
@@ -263,6 +268,12 @@ function AdminPage() {
           </div>
         ) : null}
 
+        {okMsg ? (
+          <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+            {okMsg}
+          </div>
+        ) : null}
+
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {[
             { l: "Leads", v: stats?.totalPreviews ?? "—" },
@@ -289,6 +300,15 @@ function AdminPage() {
           </button>
           <button
             type="button"
+            onClick={() => setTab("manual")}
+            className={`rounded-lg px-4 py-2 text-sm font-semibold ${
+              tab === "manual" ? "bg-[#00995D] text-white" : "border bg-white text-slate-700"
+            }`}
+          >
+            Criar manual
+          </button>
+          <button
+            type="button"
             onClick={() => setTab("acessos")}
             className={`rounded-lg px-4 py-2 text-sm font-semibold ${
               tab === "acessos" ? "bg-[#00995D] text-white" : "border bg-white text-slate-700"
@@ -305,6 +325,22 @@ function AdminPage() {
             />
           ) : null}
         </div>
+
+        {tab === "manual" && session ? (
+          <FormularioManual
+            session={session}
+            onDone={async (msg) => {
+              setOkMsg(msg);
+              setErro("");
+              setTab("leads");
+              await carregar(session);
+            }}
+            onError={(msg) => {
+              setOkMsg("");
+              setErro(msg);
+            }}
+          />
+        ) : null}
 
         {tab === "leads" ? (
           <div className="mt-4 space-y-3">
@@ -419,7 +455,9 @@ function AdminPage() {
               })
             )}
           </div>
-        ) : (
+        ) : null}
+
+        {tab === "acessos" ? (
           <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
             <div className="overflow-x-auto">
               <table className="min-w-full text-left text-sm">
@@ -454,8 +492,309 @@ function AdminPage() {
               </table>
             </div>
           </div>
-        )}
+        ) : null}
       </main>
     </div>
+  );
+}
+
+const MANUAL_INICIAL = {
+  hospitalId: HOSPITALS[0]?.id ?? "",
+  nome: "",
+  cpf: "",
+  telefone: "",
+  email: "",
+  dataNascimento: "",
+  motivoId: MOTIVOS_SAUDE[1]?.id ?? MOTIVOS_SAUDE[0]?.id ?? "",
+  dataInicio: new Date().toISOString().slice(0, 10),
+  diasAfastamento: 1,
+  horaChegada: "09:00",
+  rua: "",
+  numero: "",
+  cep: "",
+  cidade: "",
+  uf: "SP",
+  clinicaNome: "",
+  clinicaEndereco: "",
+};
+
+function fieldClass() {
+  return "mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[#00995D]/30";
+}
+
+function FormularioManual({
+  session,
+  onDone,
+  onError,
+}: {
+  session: string;
+  onDone: (msg: string) => void | Promise<void>;
+  onError: (msg: string) => void;
+}) {
+  const [form, setForm] = useState(MANUAL_INICIAL);
+  const [busy, setBusy] = useState(false);
+
+  const motivo = MOTIVOS_SAUDE.find((m) => m.id === form.motivoId) ?? MOTIVOS_SAUDE[0];
+
+  function set<K extends keyof typeof MANUAL_INICIAL>(k: K, v: (typeof MANUAL_INICIAL)[K]) {
+    setForm((f) => ({ ...f, [k]: v }));
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!motivo) return;
+    setBusy(true);
+    try {
+      const r = await adminCriarManual({
+        data: {
+          session,
+          hospitalId: form.hospitalId,
+          nome: form.nome,
+          cpf: form.cpf,
+          telefone: form.telefone,
+          email: form.email,
+          dataNascimento: form.dataNascimento,
+          cid: motivo.cid,
+          doenca: motivo.descricao,
+          dataInicio: form.dataInicio,
+          diasAfastamento: Number(form.diasAfastamento) || 1,
+          horaChegada: form.horaChegada,
+          rua: form.rua,
+          numero: form.numero,
+          cep: form.cep,
+          cidade: form.cidade,
+          uf: form.uf,
+          clinicaNome: form.clinicaNome,
+          clinicaEndereco: form.clinicaEndereco,
+          baixarPdf: true,
+        },
+      });
+      if (!r.success) {
+        onError("message" in r ? r.message : "Falha ao criar");
+        return;
+      }
+      if (r.pdf && r.filename) {
+        const a = document.createElement("a");
+        a.href = r.pdf;
+        a.download = r.filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+      setForm({ ...MANUAL_INICIAL, hospitalId: form.hospitalId, uf: form.uf, cidade: form.cidade });
+      await onDone(`Cliente ${form.nome} criado. PDF baixado.`);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Erro ao criar atestado");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form
+      onSubmit={submit}
+      className="mt-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
+    >
+      <h2 className="text-lg font-bold text-slate-900">Criar atestado manual</h2>
+      <p className="mt-1 text-sm text-slate-500">
+        Para cliente de fora do site. Preencha e baixe o PDF final na hora.
+      </p>
+
+      <div className="mt-5 grid gap-4 sm:grid-cols-2">
+        <label className="text-sm font-medium text-slate-700 sm:col-span-2">
+          Hospital / unidade
+          <select
+            className={fieldClass()}
+            value={form.hospitalId}
+            onChange={(e) => set("hospitalId", e.target.value)}
+            required
+          >
+            {HOSPITALS.map((h) => (
+              <option key={h.id} value={h.id}>
+                {h.name}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="text-sm font-medium text-slate-700 sm:col-span-2">
+          Nome completo
+          <input
+            className={fieldClass()}
+            value={form.nome}
+            onChange={(e) => set("nome", e.target.value)}
+            required
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          CPF
+          <input
+            className={fieldClass()}
+            value={form.cpf}
+            onChange={(e) => set("cpf", mascaraCpf(e.target.value))}
+            required
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          Telefone / WhatsApp
+          <input
+            className={fieldClass()}
+            value={form.telefone}
+            onChange={(e) => set("telefone", mascaraTelefone(e.target.value))}
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          E-mail
+          <input
+            type="email"
+            className={fieldClass()}
+            value={form.email}
+            onChange={(e) => set("email", e.target.value)}
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          Nascimento (AAAA-MM-DD)
+          <input
+            type="date"
+            className={fieldClass()}
+            value={form.dataNascimento}
+            onChange={(e) => set("dataNascimento", e.target.value)}
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700 sm:col-span-2">
+          Motivo / CID
+          <select
+            className={fieldClass()}
+            value={form.motivoId}
+            onChange={(e) => set("motivoId", e.target.value)}
+          >
+            {MOTIVOS_SAUDE.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label} ({m.cid})
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          Data início
+          <input
+            type="date"
+            className={fieldClass()}
+            value={form.dataInicio}
+            onChange={(e) => set("dataInicio", e.target.value)}
+            required
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          Dias de afastamento
+          <input
+            type="number"
+            min={1}
+            max={30}
+            className={fieldClass()}
+            value={form.diasAfastamento}
+            onChange={(e) => set("diasAfastamento", Number(e.target.value) || 1)}
+            required
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          Horário
+          <input
+            type="time"
+            className={fieldClass()}
+            value={form.horaChegada}
+            onChange={(e) => set("horaChegada", e.target.value)}
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          CEP
+          <input
+            className={fieldClass()}
+            value={form.cep}
+            onChange={(e) => set("cep", mascaraCep(e.target.value))}
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700 sm:col-span-2">
+          Rua
+          <input
+            className={fieldClass()}
+            value={form.rua}
+            onChange={(e) => set("rua", e.target.value)}
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          Número
+          <input
+            className={fieldClass()}
+            value={form.numero}
+            onChange={(e) => set("numero", e.target.value)}
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          Cidade
+          <input
+            className={fieldClass()}
+            value={form.cidade}
+            onChange={(e) => set("cidade", e.target.value)}
+            required
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          UF
+          <select
+            className={fieldClass()}
+            value={form.uf}
+            onChange={(e) => set("uf", e.target.value)}
+            required
+          >
+            {UFS.map((uf) => (
+              <option key={uf} value={uf}>
+                {uf}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="text-sm font-medium text-slate-700 sm:col-span-2">
+          Nome da clínica (opcional)
+          <input
+            className={fieldClass()}
+            value={form.clinicaNome}
+            onChange={(e) => set("clinicaNome", e.target.value)}
+            placeholder="Deixe vazio para usar o hospital + cidade"
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700 sm:col-span-2">
+          Endereço da clínica (opcional)
+          <input
+            className={fieldClass()}
+            value={form.clinicaEndereco}
+            onChange={(e) => set("clinicaEndereco", e.target.value)}
+          />
+        </label>
+      </div>
+
+      <button
+        type="submit"
+        disabled={busy}
+        className="mt-6 w-full rounded-lg bg-[#00995D] py-3 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50 sm:w-auto sm:px-8"
+      >
+        {busy ? "Gerando…" : "Criar e baixar PDF final"}
+      </button>
+    </form>
   );
 }

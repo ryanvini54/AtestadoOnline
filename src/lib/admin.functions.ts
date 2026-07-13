@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { getRequestUrl } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { buildAtestadoPdfBytes } from "./atestado-pdf.ts";
 import {
@@ -9,11 +10,17 @@ import {
   listarSolicitacoes,
   registrarAcesso,
   salvarLeadParcial,
+  salvarSolicitacao,
   validarSessaoAdmin,
   verificarSenhaAdmin,
 } from "./admin-store.ts";
 import { getHospitalById } from "./hospitais.ts";
 import { clientMeta } from "./request-meta.ts";
+import { CID_REGEX, normalizarCid } from "./cid-opcoes.ts";
+import { textoDoencaNoAtestado } from "./cid-categorias.ts";
+import { MEDICO_ATESTADO } from "./medico-atestado.ts";
+import { salvarValidacao } from "./validacao-store.ts";
+import { addDiasIso } from "./funnel-utils.ts";
 
 function exigirSessao(session: string) {
   if (!validarSessaoAdmin(session)) {
@@ -199,4 +206,168 @@ export const adminCapturarLead = createServerFn({ method: "POST" })
       userAgent: meta.userAgent,
     });
     return { success: true as const };
+  });
+
+function formatarDataBr(iso: string) {
+  const [y, m, d] = iso.split("-");
+  if (!y || !m || !d) return iso;
+  return `${d}/${m}/${y}`;
+}
+
+function origemPublica() {
+  try {
+    return getRequestUrl({ xForwardedHost: true, xForwardedProto: true }).origin;
+  } catch {
+    return (
+      process.env.VITE_APP_URL ||
+      process.env.APP_URL ||
+      (process.env.NODE_ENV === "production" ? "https://meuatestado.xyz" : "http://localhost:8081")
+    );
+  }
+}
+
+const manualSchema = z.object({
+  session: z.string().min(1),
+  hospitalId: z.string().min(1),
+  nome: z.string().min(2),
+  cpf: z.string().min(11),
+  telefone: z.string().optional().default(""),
+  email: z.string().optional().default(""),
+  dataNascimento: z.string().optional().default(""),
+  cid: z
+    .string()
+    .min(1)
+    .transform(normalizarCid)
+    .refine((v) => CID_REGEX.test(v), "CID inválido"),
+  doenca: z.string().min(1),
+  dataInicio: z.string().min(1),
+  diasAfastamento: z.number().int().min(1).max(365),
+  horaChegada: z.string().optional().default("09:00"),
+  rua: z.string().optional().default(""),
+  numero: z.string().optional().default(""),
+  cep: z.string().optional().default(""),
+  cidade: z.string().min(1),
+  uf: z.string().min(2).max(2),
+  clinicaNome: z.string().optional().default(""),
+  clinicaEndereco: z.string().optional().default(""),
+  tipoAtestado: z.string().optional().default("Atestado para Trabalho"),
+  baixarPdf: z.boolean().optional().default(true),
+});
+
+export const adminCriarManual = createServerFn({ method: "POST" })
+  .inputValidator((d: unknown) => manualSchema.parse(d))
+  .handler(async ({ data }) => {
+    exigirSessao(data.session);
+    const hospital = getHospitalById(data.hospitalId);
+    if (!hospital) return { success: false as const, message: "Hospital inválido" };
+
+    const dias = data.diasAfastamento;
+    const dataFim = dias <= 1 ? data.dataInicio : addDiasIso(data.dataInicio, dias - 1);
+    const cpf = data.cpf.replace(/\D/g, "");
+    const uf = data.uf.toUpperCase();
+    const cidadeUf = `${data.cidade.trim()} - ${uf}`;
+    const doencaTxt = textoDoencaNoAtestado(data.doenca, data.cid);
+
+    const clinicaNome =
+      data.clinicaNome.trim() ||
+      (hospital.layout === "unimed" ? `Unimed ${data.cidade.trim()}` : hospital.name);
+    const clinicaEndereco =
+      data.clinicaEndereco.trim() || `Centro, ${data.cidade.trim()} - ${uf}`;
+
+    const input = {
+      hospitalId: data.hospitalId,
+      tipoAtestado: data.tipoAtestado,
+      cid: data.cid,
+      doenca: data.doenca,
+      dataInicio: data.dataInicio,
+      dataFim,
+      horaChegada: data.horaChegada || "09:00",
+      horaSaida: "",
+      diasAfastamento: dias,
+      nome: data.nome.trim(),
+      dataNascimento: data.dataNascimento,
+      cpf,
+      email: data.email.trim(),
+      telefone: data.telefone.replace(/\D/g, ""),
+      rua: data.rua,
+      numero: data.numero,
+      cepPaciente: data.cep.replace(/\D/g, ""),
+      cidadePaciente: data.cidade.trim(),
+      ufPaciente: uf,
+      unidadeSelecionada: {
+        nome: clinicaNome,
+        endereco: clinicaEndereco,
+        bairro: "Centro",
+        cidade: data.cidade.trim(),
+        uf,
+        cep: data.cep.replace(/\D/g, "") || "00000000",
+        telefone: "",
+      },
+    };
+
+    const registroValidacao = await salvarValidacao({
+      paciente: input.nome,
+      cpf,
+      cidade: cidadeUf,
+      cid: data.cid,
+      doenca: doencaTxt,
+      dataAtendimento: formatarDataBr(data.dataInicio),
+      periodoAfastamento: dias === 1 ? "1 dia(s)" : `${dias} dia(s)`,
+      medico: MEDICO_ATESTADO.nome,
+      crm: `${MEDICO_ATESTADO.crm} - ${uf}`,
+      dataEmissao: `${formatarDataBr(data.dataInicio)} às ${input.horaChegada}`,
+    });
+
+    const validacaoUrl = `${origemPublica()}/validar/${registroValidacao.token}`;
+    const meta = clientMeta();
+
+    const lead = await salvarSolicitacao({
+      paciente: input.nome,
+      cpf,
+      telefone: input.telefone,
+      email: input.email,
+      hospitalId: data.hospitalId,
+      cid: data.cid,
+      doenca: doencaTxt,
+      dataInicio: data.dataInicio,
+      dataFim,
+      diasAfastamento: dias,
+      tokenValidacao: registroValidacao.token,
+      validacaoUrl,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      status: "pago",
+      input,
+      pdfFinalGeradoEm: new Date().toISOString(),
+    });
+
+    if (!data.baixarPdf) {
+      return {
+        success: true as const,
+        id: lead.id,
+        pdf: null as string | null,
+        filename: null as string | null,
+      };
+    }
+
+    const bytes = await buildAtestadoPdfBytes({
+      ...input,
+      validacaoUrl,
+      marcaDagua: false,
+    });
+
+    const filename = `atestado-${input.nome
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-zA-Z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .toLowerCase()
+      .slice(0, 40)}.pdf`;
+
+    return {
+      success: true as const,
+      id: lead.id,
+      pdf: bytesToDataUrl(bytes),
+      filename,
+    };
   });
