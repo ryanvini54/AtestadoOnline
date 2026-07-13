@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+﻿import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   adminDashboard,
@@ -7,10 +7,10 @@ import {
   adminMarcarStatus,
 } from "@/lib/admin.functions";
 
-export const Route = createFileRoute("/admin")({
+export const Route = createFileRoute("/MfcgzQhVNZkBWLL")({
   head: () => ({
     meta: [
-      { title: "Admin — Meu Atestado" },
+      { title: "Admin ÔÇö Meu Atestado" },
       { name: "robots", content: "noindex, nofollow" },
     ],
   }),
@@ -43,7 +43,7 @@ function formatarCpf(cpf: string) {
 function statusLabel(s: string) {
   if (s === "entregue") return "Entregue";
   if (s === "pago") return "Pago / final";
-  return "Prévia";
+  return "Pr├®via";
 }
 
 function statusClass(s: string) {
@@ -175,7 +175,7 @@ function AdminPage() {
           </p>
           <h1 className="mt-2 text-2xl font-bold text-slate-900">Painel admin</h1>
           <p className="mt-2 text-sm text-slate-500">
-            Acesso restrito para gerenciar prévias e emitir o PDF final.
+            Acesso restrito para gerenciar pr├®vias e emitir o PDF final.
           </p>
           <label className="mt-6 block text-sm font-medium text-slate-700">
             Senha
@@ -185,7 +185,7 @@ function AdminPage() {
               value={senha}
               onChange={(e) => setSenha(e.target.value)}
               className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-slate-900 outline-none ring-[#00995D]/30 focus:ring-2"
-              placeholder="••••••••"
+              placeholder="ÔÇóÔÇóÔÇóÔÇóÔÇóÔÇóÔÇóÔÇó"
             />
           </label>
           {erroLogin ? <p className="mt-3 text-sm text-red-600">{erroLogin}</p> : null}
@@ -194,7 +194,7 @@ function AdminPage() {
             disabled={loadingLogin || !senha}
             className="mt-6 w-full rounded-lg bg-[#00995D] py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50"
           >
-            {loadingLogin ? "Entrando…" : "Entrar"}
+            {loadingLogin ? "EntrandoÔÇª" : "Entrar"}
           </button>
         </form>
       </div>
@@ -241,14 +241,14 @@ function AdminPage() {
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {[
-            { l: "Prévias geradas", v: stats?.totalPreviews ?? "—" },
-            { l: "Hoje", v: stats?.previewsHoje ?? "—" },
-            { l: "PDF final / pago", v: stats?.pagos ?? "—" },
-            { l: "Entregues", v: stats?.entregues ?? "—" },
+            { l: "Pr├®vias geradas", v: stats?.totalPreviews ?? "ÔÇö" },
+            { l: "Hoje", v: stats?.previewsHoje ?? "ÔÇö" },
+            { l: "PDF final / pago", v: stats?.pagos ?? "ÔÇö" },
+            { l: "Entregues", v: stats?.entregues ?? "ÔÇö" },
           ].map((c) => (
             <div key={c.l} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
               <p className="text-xs font-medium uppercase tracking-wide text-slate-400">{c.l}</p>
-              <p className="mt-1 text-3xl font-bold tabular-nums">{loadingDash ? "…" : c.v}</p>
+              <p className="mt-1 text-3xl font-bold tabular-nums">{loadingDash ? "ÔÇª" : c.v}</p>
             </div>
           ))}
         </div>
@@ -261,7 +261,7 @@ function AdminPage() {
               tab === "solicitacoes" ? "bg-[#00995D] text-white" : "bg-white text-slate-700 border"
             }`}
           >
-            Solicitações
+            Solicita├º├Áes
           </button>
           <button
             type="button"
@@ -276,7 +276,7 @@ function AdminPage() {
             <input
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
-              placeholder="Buscar nome, CPF, CID, hospital…"
+              placeholder="Buscar nome, CPF, CID, hospitalÔÇª"
               className="ml-auto min-w-[220px] flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[#00995D]/30"
             />
           ) : null}
@@ -293,14 +293,14 @@ function AdminPage() {
                     <th className="px-4 py-3 font-semibold">Hospital</th>
                     <th className="px-4 py-3 font-semibold">CID / Dias</th>
                     <th className="px-4 py-3 font-semibold">Status</th>
-                    <th className="px-4 py-3 font-semibold">Ações</th>
+                    <th className="px-4 py-3 font-semibold">A├º├Áes</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filtradas.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="px-4 py-10 text-center text-slate-400">
-                        Nenhuma prévia registrada ainda.
+                        Nenhuma pr├®via registrada ainda.
                       </td>
                     </tr>
                   ) : (
@@ -336,7 +336,7 @@ function AdminPage() {
                               onClick={() => gerarFinal(s.id)}
                               className="rounded-md bg-[#00995D] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
                             >
-                              {busyId === s.id ? "Gerando…" : "Gerar PDF final"}
+                              {busyId === s.id ? "GerandoÔÇª" : "Gerar PDF final"}
                             </button>
                             {s.status !== "entregue" ? (
                               <button
@@ -374,7 +374,7 @@ function AdminPage() {
                 <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                   <tr>
                     <th className="px-4 py-3 font-semibold">Quando</th>
-                    <th className="px-4 py-3 font-semibold">Página</th>
+                    <th className="px-4 py-3 font-semibold">P├ígina</th>
                     <th className="px-4 py-3 font-semibold">Etapa</th>
                     <th className="px-4 py-3 font-semibold">IP</th>
                   </tr>
@@ -387,8 +387,8 @@ function AdminPage() {
                           {formatarData(a.em)}
                         </td>
                         <td className="px-4 py-3 font-medium">{a.path}</td>
-                        <td className="px-4 py-3 text-slate-500">{a.step ?? "—"}</td>
-                        <td className="px-4 py-3 text-slate-500">{a.ip ?? "—"}</td>
+                        <td className="px-4 py-3 text-slate-500">{a.step ?? "ÔÇö"}</td>
+                        <td className="px-4 py-3 text-slate-500">{a.ip ?? "ÔÇö"}</td>
                       </tr>
                     ))
                   ) : (
@@ -405,7 +405,7 @@ function AdminPage() {
         )}
 
         <p className="mt-6 text-xs text-slate-400">
-          PDF final: sem marca d&apos;água e com metadados Meu Atestado (Producer/Creator limpos).
+          PDF final: sem marca d&apos;├ígua e com metadados Meu Atestado (Producer/Creator limpos).
         </p>
       </main>
     </div>

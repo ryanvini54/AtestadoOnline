@@ -10,7 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
-import { Route as AdminRouteImport } from './routes/admin'
+import { Route as MfcgzQhVNZkBWLLRouteImport } from './routes/MfcgzQhVNZkBWLL'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as SolicitarAtestadoIndexRouteImport } from './routes/solicitar-atestado.index'
 import { Route as ValidarTokenRouteImport } from './routes/validar.$token'
@@ -21,9 +21,9 @@ const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
   path: '/sitemap.xml',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AdminRoute = AdminRouteImport.update({
-  id: '/admin',
-  path: '/admin',
+const MfcgzQhVNZkBWLLRoute = MfcgzQhVNZkBWLLRouteImport.update({
+  id: '/MfcgzQhVNZkBWLL',
+  path: '/MfcgzQhVNZkBWLL',
   getParentRoute: () => rootRouteImport,
 } as any)
 const IndexRoute = IndexRouteImport.update({
@@ -49,7 +49,7 @@ const SolicitarAtestadoStepRoute = SolicitarAtestadoStepRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/admin': typeof AdminRoute
+  '/MfcgzQhVNZkBWLL': typeof MfcgzQhVNZkBWLLRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/solicitar-atestado/$step': typeof SolicitarAtestadoStepRoute
   '/validar/$token': typeof ValidarTokenRoute
@@ -57,7 +57,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/admin': typeof AdminRoute
+  '/MfcgzQhVNZkBWLL': typeof MfcgzQhVNZkBWLLRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/solicitar-atestado/$step': typeof SolicitarAtestadoStepRoute
   '/validar/$token': typeof ValidarTokenRoute
@@ -66,7 +66,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/admin': typeof AdminRoute
+  '/MfcgzQhVNZkBWLL': typeof MfcgzQhVNZkBWLLRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/solicitar-atestado/$step': typeof SolicitarAtestadoStepRoute
   '/validar/$token': typeof ValidarTokenRoute
@@ -76,7 +76,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
-    | '/admin'
+    | '/MfcgzQhVNZkBWLL'
     | '/sitemap.xml'
     | '/solicitar-atestado/$step'
     | '/validar/$token'
@@ -84,7 +84,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
-    | '/admin'
+    | '/MfcgzQhVNZkBWLL'
     | '/sitemap.xml'
     | '/solicitar-atestado/$step'
     | '/validar/$token'
@@ -92,7 +92,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
-    | '/admin'
+    | '/MfcgzQhVNZkBWLL'
     | '/sitemap.xml'
     | '/solicitar-atestado/$step'
     | '/validar/$token'
@@ -101,7 +101,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  AdminRoute: typeof AdminRoute
+  MfcgzQhVNZkBWLLRoute: typeof MfcgzQhVNZkBWLLRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   SolicitarAtestadoStepRoute: typeof SolicitarAtestadoStepRoute
   ValidarTokenRoute: typeof ValidarTokenRoute
@@ -117,11 +117,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SitemapDotxmlRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/admin': {
-      id: '/admin'
-      path: '/admin'
-      fullPath: '/admin'
-      preLoaderRoute: typeof AdminRouteImport
+    '/MfcgzQhVNZkBWLL': {
+      id: '/MfcgzQhVNZkBWLL'
+      path: '/MfcgzQhVNZkBWLL'
+      fullPath: '/MfcgzQhVNZkBWLL'
+      preLoaderRoute: typeof MfcgzQhVNZkBWLLRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/': {
@@ -157,7 +157,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  AdminRoute: AdminRoute,
+  MfcgzQhVNZkBWLLRoute: MfcgzQhVNZkBWLLRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
   SolicitarAtestadoStepRoute: SolicitarAtestadoStepRoute,
   ValidarTokenRoute: ValidarTokenRoute,
