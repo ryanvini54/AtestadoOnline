@@ -1,0 +1,245 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+/** Espelho do payload de geração do PDF (evita ciclo com atestado.functions). */
+export type SolicitacaoInput = {
+  hospitalId?: string;
+  tipoAtestado: string;
+  cid: string;
+  doenca: string;
+  dataInicio: string;
+  dataFim: string;
+  horaChegada?: string;
+  horaSaida?: string;
+  diasAfastamento: number;
+  nome: string;
+  dataNascimento?: string;
+  cpf: string;
+  rua?: string;
+  numero?: string;
+  cepPaciente?: string;
+  cidadePaciente?: string;
+  ufPaciente?: string;
+  unidadeSelecionada: {
+    nome: string;
+    endereco: string;
+    bairro: string;
+    cidade: string;
+    uf: string;
+    cep: string;
+    telefone: string;
+  };
+};
+
+export type SolicitacaoStatus = "preview" | "pago" | "entregue";
+
+export type SolicitacaoAdmin = {
+  id: string;
+  criadoEm: string;
+  atualizadoEm: string;
+  status: SolicitacaoStatus;
+  paciente: string;
+  cpf: string;
+  hospitalId: string;
+  cid: string;
+  doenca: string;
+  dataInicio: string;
+  dataFim: string;
+  diasAfastamento: number;
+  tokenValidacao: string;
+  validacaoUrl: string;
+  ip?: string;
+  userAgent?: string;
+  input: SolicitacaoInput;
+  entregueEm?: string;
+  pdfFinalGeradoEm?: string;
+};
+
+export type AcessoAdmin = {
+  id: string;
+  em: string;
+  path: string;
+  step?: string;
+  ip?: string;
+  userAgent?: string;
+};
+
+type StoreShape = {
+  solicitacoes: SolicitacaoAdmin[];
+  acessos: AcessoAdmin[];
+};
+
+const g = globalThis as typeof globalThis & {
+  __meuatestadoAdmin?: StoreShape;
+};
+
+function memory(): StoreShape {
+  if (!g.__meuatestadoAdmin) {
+    g.__meuatestadoAdmin = { solicitacoes: [], acessos: [] };
+  }
+  return g.__meuatestadoAdmin;
+}
+
+function storePath() {
+  // Vercel: /tmp; local: data/admin
+  const base = process.env.VERCEL ? "/tmp" : join(process.cwd(), "data", "admin");
+  return { dir: base, file: join(base, "store.json") };
+}
+
+async function loadDisk(): Promise<StoreShape | null> {
+  try {
+    const { file } = storePath();
+    const raw = await readFile(file, "utf8");
+    const parsed = JSON.parse(raw) as StoreShape;
+    if (!Array.isArray(parsed.solicitacoes) || !Array.isArray(parsed.acessos)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function saveDisk(store: StoreShape) {
+  try {
+    const { dir, file } = storePath();
+    await mkdir(dir, { recursive: true });
+    await writeFile(file, JSON.stringify(store), "utf8");
+  } catch {
+    /* ambiente sem disco gravável */
+  }
+}
+
+async function hydrate(): Promise<StoreShape> {
+  const mem = memory();
+  if (mem.solicitacoes.length === 0 && mem.acessos.length === 0) {
+    const disk = await loadDisk();
+    if (disk) {
+      mem.solicitacoes = disk.solicitacoes;
+      mem.acessos = disk.acessos;
+    }
+  }
+  return mem;
+}
+
+const MAX_SOLICITACOES = 500;
+const MAX_ACESSOS = 1000;
+
+export async function registrarAcesso(dados: Omit<AcessoAdmin, "id" | "em">) {
+  const store = await hydrate();
+  store.acessos.unshift({
+    id: randomBytes(8).toString("hex"),
+    em: new Date().toISOString(),
+    ...dados,
+  });
+  if (store.acessos.length > MAX_ACESSOS) store.acessos.length = MAX_ACESSOS;
+  await saveDisk(store);
+}
+
+export async function salvarSolicitacao(
+  dados: Omit<SolicitacaoAdmin, "id" | "criadoEm" | "atualizadoEm" | "status"> & {
+    status?: SolicitacaoStatus;
+  },
+): Promise<SolicitacaoAdmin> {
+  const store = await hydrate();
+  const agora = new Date().toISOString();
+  const registro: SolicitacaoAdmin = {
+    id: randomBytes(10).toString("hex"),
+    criadoEm: agora,
+    atualizadoEm: agora,
+    status: dados.status ?? "preview",
+    paciente: dados.paciente,
+    cpf: dados.cpf,
+    hospitalId: dados.hospitalId,
+    cid: dados.cid,
+    doenca: dados.doenca,
+    dataInicio: dados.dataInicio,
+    dataFim: dados.dataFim,
+    diasAfastamento: dados.diasAfastamento,
+    tokenValidacao: dados.tokenValidacao,
+    validacaoUrl: dados.validacaoUrl,
+    ip: dados.ip,
+    userAgent: dados.userAgent,
+    input: dados.input,
+  };
+  store.solicitacoes.unshift(registro);
+  if (store.solicitacoes.length > MAX_SOLICITACOES) store.solicitacoes.length = MAX_SOLICITACOES;
+  await saveDisk(store);
+  return registro;
+}
+
+export async function listarSolicitacoes(): Promise<SolicitacaoAdmin[]> {
+  const store = await hydrate();
+  return store.solicitacoes;
+}
+
+export async function listarAcessos(limit = 200): Promise<AcessoAdmin[]> {
+  const store = await hydrate();
+  return store.acessos.slice(0, limit);
+}
+
+export async function buscarSolicitacao(id: string): Promise<SolicitacaoAdmin | null> {
+  const store = await hydrate();
+  return store.solicitacoes.find((s) => s.id === id) ?? null;
+}
+
+export async function atualizarSolicitacao(
+  id: string,
+  patch: Partial<Pick<SolicitacaoAdmin, "status" | "entregueEm" | "pdfFinalGeradoEm" | "atualizadoEm">>,
+): Promise<SolicitacaoAdmin | null> {
+  const store = await hydrate();
+  const idx = store.solicitacoes.findIndex((s) => s.id === id);
+  if (idx < 0) return null;
+  store.solicitacoes[idx] = {
+    ...store.solicitacoes[idx],
+    ...patch,
+    atualizadoEm: new Date().toISOString(),
+  };
+  await saveDisk(store);
+  return store.solicitacoes[idx];
+}
+
+export function adminPassword() {
+  return process.env.ADMIN_PASSWORD || "Jaogay123";
+}
+
+function sessionSecret() {
+  return process.env.ADMIN_SESSION_SECRET || process.env.VALIDACAO_SECRET || adminPassword();
+}
+
+function b64url(buf: Buffer | string) {
+  const b = typeof buf === "string" ? Buffer.from(buf, "utf8") : buf;
+  return b.toString("base64url");
+}
+
+function sign(body: string) {
+  return createHmac("sha256", sessionSecret()).update(body).digest("base64url");
+}
+
+export function criarSessaoAdmin(): string {
+  const body = b64url(JSON.stringify({ exp: Date.now() + 7 * 24 * 60 * 60 * 1000 }));
+  return `${body}.${sign(body)}`;
+}
+
+export function validarSessaoAdmin(token: string | undefined | null): boolean {
+  if (!token) return false;
+  const i = token.lastIndexOf(".");
+  if (i <= 0) return false;
+  const body = token.slice(0, i);
+  const sig = token.slice(i + 1);
+  const expected = Buffer.from(sign(body));
+  const got = Buffer.from(sig);
+  if (expected.length !== got.length || !timingSafeEqual(expected, got)) return false;
+  try {
+    const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as { exp: number };
+    return typeof payload.exp === "number" && payload.exp > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+export function verificarSenhaAdmin(senha: string): boolean {
+  const expected = Buffer.from(adminPassword());
+  const got = Buffer.from(senha);
+  if (expected.length !== got.length) return false;
+  return timingSafeEqual(expected, got);
+}

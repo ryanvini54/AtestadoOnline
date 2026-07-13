@@ -59,7 +59,8 @@ function ValidarPage() {
                   Não foi possível validar este atestado. O link pode estar incorreto ou expirado.
                 </p>
                 <Link
-                  to="/"
+                  to="/solicitar-atestado/$step"
+                  params={{ step: "1" }}
                   className="inline-flex rounded-lg bg-[#00995D] px-6 py-3 text-sm font-semibold text-white hover:opacity-90"
                 >
                   Voltar ao início

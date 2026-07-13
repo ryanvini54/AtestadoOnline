@@ -6,6 +6,8 @@ import { CID_REGEX, normalizarCid } from "./cid-opcoes.ts";
 import { textoDoencaNoAtestado } from "./cid-categorias.ts";
 import { MEDICO_ATESTADO } from "./medico-atestado.ts";
 import { buscarValidacao, salvarValidacao } from "./validacao-store.ts";
+import { clientMeta } from "./request-meta.ts";
+import { salvarSolicitacao } from "./admin-store.ts";
 
 const clinicaSchema = z.object({
   nome: z.string(),
@@ -90,10 +92,28 @@ export const gerarPreview = createServerFn({ method: "POST" })
     });
 
     const validacaoUrl = `${origemPublica()}/validar/${registro.token}`;
-    const bytes = await buildAtestadoPdfBytes({ ...data, validacaoUrl });
+    const bytes = await buildAtestadoPdfBytes({ ...data, validacaoUrl, marcaDagua: true });
     let bin = "";
     for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
     const b64 = btoa(bin);
+
+    const meta = clientMeta();
+    await salvarSolicitacao({
+      paciente: data.nome.trim(),
+      cpf: data.cpf.replace(/\D/g, ""),
+      hospitalId: data.hospitalId || "",
+      cid: data.cid,
+      doenca: textoDoencaNoAtestado(data.doenca, data.cid),
+      dataInicio: data.dataInicio,
+      dataFim: data.dataFim,
+      diasAfastamento: data.diasAfastamento || 1,
+      tokenValidacao: registro.token,
+      validacaoUrl,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      input: data,
+    });
+
     return {
       success: true as const,
       pdf: `data:application/pdf;base64,${b64}`,

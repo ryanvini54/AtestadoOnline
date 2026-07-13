@@ -1,6 +1,14 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { PDFDocument, StandardFonts, degrees, rgb, type PDFPage, type PDFFont } from "pdf-lib";
+import {
+  PDFDocument,
+  PDFName,
+  StandardFonts,
+  degrees,
+  rgb,
+  type PDFPage,
+  type PDFFont,
+} from "pdf-lib";
 import QRCode from "qrcode";
 import { TEMPLATE_PDF_B64 } from "./atestado-template.ts";
 import { TEMPLATE_OUTROS_PDF_B64 } from "./atestado-template-outros.ts";
@@ -28,6 +36,8 @@ export type AtestadoPdfInput = {
   hospitalId?: string;
   /** URL absoluta do QR de validação */
   validacaoUrl?: string;
+  /** true = marca d'água PRÉVIA (padrão). false = PDF final entregável */
+  marcaDagua?: boolean;
   unidadeSelecionada: {
     nome: string;
     endereco: string;
@@ -177,15 +187,25 @@ function desenharMarcaDaguaPrevia(page: PDFPage, font: PDFFont) {
   }
 }
 
-async function limparMetadados(pdf: PDFDocument) {
-  pdf.setTitle("");
-  pdf.setAuthor("");
-  pdf.setSubject("");
-  pdf.setKeywords([]);
-  pdf.setProducer("");
-  pdf.setCreator("");
-  pdf.setCreationDate(new Date(0));
-  pdf.setModificationDate(new Date(0));
+/** Metadados do site — remove rastros do pdf-lib / template (Producer, Creator, XMP). */
+async function aplicarMetadadosSite(pdf: PDFDocument) {
+  try {
+    if (pdf.catalog.has(PDFName.of("Metadata"))) {
+      pdf.catalog.delete(PDFName.of("Metadata"));
+    }
+  } catch {
+    /* ignore */
+  }
+
+  const agora = new Date();
+  pdf.setTitle("Atestado Médico Digital");
+  pdf.setAuthor("Meu Atestado");
+  pdf.setSubject("Documento emitido via meuatestado.xyz");
+  pdf.setKeywords(["atestado médico", "Meu Atestado", "meuatestado.xyz"]);
+  pdf.setCreator("Meu Atestado");
+  pdf.setProducer("Meu Atestado — https://meuatestado.xyz");
+  pdf.setCreationDate(agora);
+  pdf.setModificationDate(agora);
 }
 
 function appOrigin() {
@@ -306,7 +326,7 @@ const LAYOUT_OUTROS = {
 
 async function buildUnimedPdf(data: AtestadoPdfInput): Promise<Uint8Array> {
   const templateBytes = b64ToBytes(TEMPLATE_PDF_B64);
-  const pdf = await PDFDocument.load(templateBytes);
+  const pdf = await PDFDocument.load(templateBytes, { updateMetadata: false });
   const page = pdf.getPage(0);
   const fontBold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const font = await pdf.embedFont(StandardFonts.Helvetica);
@@ -452,14 +472,16 @@ async function buildUnimedPdf(data: AtestadoPdfInput): Promise<Uint8Array> {
     );
   }
 
-  desenharMarcaDaguaPrevia(page, fontBold);
-  await limparMetadados(pdf);
+  if (data.marcaDagua !== false) {
+    desenharMarcaDaguaPrevia(page, fontBold);
+  }
+  await aplicarMetadadosSite(pdf);
   return pdf.save({ useObjectStreams: false });
 }
 
 async function buildOutrosPdf(data: AtestadoPdfInput, hospital: Hospital): Promise<Uint8Array> {
   const templateBytes = b64ToBytes(TEMPLATE_OUTROS_PDF_B64);
-  const pdf = await PDFDocument.load(templateBytes);
+  const pdf = await PDFDocument.load(templateBytes, { updateMetadata: false });
   const page = pdf.getPage(0);
   const fontBold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const font = await pdf.embedFont(StandardFonts.Helvetica);
@@ -590,8 +612,10 @@ async function buildOutrosPdf(data: AtestadoPdfInput, hospital: Hospital): Promi
     await desenharQr(pdf, page, data.validacaoUrl, L.qr.x, L.qr.y, L.qr.size);
   }
 
-  desenharMarcaDaguaPrevia(page, fontBold);
-  await limparMetadados(pdf);
+  if (data.marcaDagua !== false) {
+    desenharMarcaDaguaPrevia(page, fontBold);
+  }
+  await aplicarMetadadosSite(pdf);
   return pdf.save({ useObjectStreams: false });
 }
 

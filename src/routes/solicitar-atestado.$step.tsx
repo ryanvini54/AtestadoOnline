@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { gerarPreview } from "@/lib/atestado.functions";
+import { adminRegistrarAcesso } from "@/lib/admin.functions";
 import { buscarClinicas, type Clinica } from "@/lib/clinicas.functions";
 import { consultarCpf } from "@/lib/cpf.functions";
 import { MOTIVOS_SAUDE, type MotivoSaude } from "@/lib/cid-categorias";
@@ -53,11 +54,12 @@ const TIPO_ATESTADO_PADRAO = "Atestado para Trabalho";
 export const Route = createFileRoute("/solicitar-atestado/$step")({
   head: () => ({
     meta: [
-      { title: "Solicitar Atestado Médico Online — Atestado Fácil" },
+      { title: "Solicitar Atestado — Meu Atestado" },
       {
         name: "description",
-        content: "Solicite seu atestado médico online. Preencha o formulário e receba em minutos por e-mail.",
+        content: "Solicite seu atestado médico online.",
       },
+      { name: "robots", content: "noindex, nofollow" },
     ],
   }),
   component: Page,
@@ -136,6 +138,12 @@ function Page() {
   const [camposAuto, setCamposAuto] = useState({ nome: false, nascimento: false });
   const [pixCopiado, setPixCopiado] = useState(false);
   const ultimoCpfConsultado = useRef("");
+
+  useEffect(() => {
+    void adminRegistrarAcesso({
+      data: { path: `/solicitar-atestado/${step}`, step: String(step) },
+    }).catch(() => {});
+  }, [step]);
 
   const precoBase = precoPorDias(form.diasAfastamento || 1);
   const totalPedido = calcularTotalPedido(form.diasAfastamento, {
