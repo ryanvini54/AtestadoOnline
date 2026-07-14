@@ -7,14 +7,16 @@ import {
   adminLogin,
   adminMarcarStatus,
 } from "@/lib/admin.functions";
-import { HOSPITALS } from "@/lib/hospitais";
+import { getHospitalById, HOSPITALS } from "@/lib/hospitais";
 import { MOTIVOS_SAUDE } from "@/lib/cid-categorias";
 import { UFS, mascaraCep, mascaraCpf, mascaraTelefone } from "@/lib/funnel-utils";
 import {
   mensagemWhatsAppConvite,
-  montarUrlConvite,
+  montarUrlConviteAmigavel,
   normalizarDataNascConvite,
+  sugerirSlugConvite,
 } from "@/lib/funnel-invite";
+import { adminListarConvites, adminSalvarConvite } from "@/lib/convite.functions";
 
 export const Route = createFileRoute("/MfcgzQhVNZkBWLL")({
   head: () => ({
@@ -376,7 +378,7 @@ function AdminPage() {
           ) : null}
         </div>
 
-        {tab === "link" ? <FormularioLinkCliente /> : null}
+        {tab === "link" && session ? <FormularioLinkCliente session={session} /> : null}
 
         {tab === "manual" && session ? (
           <FormularioManual
@@ -569,6 +571,7 @@ const LINK_INICIAL = {
   uf: "SP",
   telefone: "",
   email: "",
+  slug: "",
   colar: "",
 };
 
@@ -587,9 +590,6 @@ function parseColaCliente(texto: string) {
   for (const linha of linhas) {
     const soDigitos = linha.replace(/\D/g, "");
     if (!cpf && soDigitos.length === 11 && !linha.includes("@")) {
-      // telefone celular BR começa em 11 e DDD; CPF tem 11 também — CPF costuma vir sem () e sem 9 após DDD único em linha
-      // Heurística: se parece data já não; se tem 11 dígitos e 3º dígito após DDD não seria...
-      // Preferências: linha só com dígitos/pontuação de CPF
       if (/^[\d.\-\s]+$/.test(linha) && soDigitos.length === 11) {
         cpf = soDigitos;
         continue;
@@ -602,15 +602,13 @@ function parseColaCliente(texto: string) {
         continue;
       }
     }
-    if (!telefone && soDigitos.length >= 10 && soDigitos.length <= 13 && /tel|whats|zap|\(/i.test(linha) === false) {
-      // se já pegamos CPF com 11, outra linha com 10-11 pode ser tel
+    if (!telefone && soDigitos.length >= 10 && soDigitos.length <= 13) {
       if (cpf && soDigitos.length >= 10 && soDigitos !== cpf) {
         telefone = soDigitos.slice(-11);
         continue;
       }
     }
     if (!nome && /[a-zA-ZÀ-ÿ]{2,}/.test(linha) && !/^\d/.test(linha) && soDigitos.length < 8) {
-      // nome ou cidade — nome costuma ter 2+ palavras
       if (linha.split(/\s+/).length >= 2 && !cidade) {
         nome = linha;
         continue;
@@ -625,7 +623,6 @@ function parseColaCliente(texto: string) {
     }
   }
 
-  // Segunda passada: se sobrou uma linha “cidade” sem nome cheio
   if (!cidade) {
     for (const linha of linhas) {
       if (linha === nome) continue;
@@ -640,31 +637,71 @@ function parseColaCliente(texto: string) {
   return { nome, cpf, dataNascimento, cidade, telefone };
 }
 
-function FormularioLinkCliente() {
+function FormularioLinkCliente({ session }: { session: string }) {
   const [form, setForm] = useState(LINK_INICIAL);
   const [url, setUrl] = useState("");
   const [msgZap, setMsgZap] = useState("");
   const [copiado, setCopiado] = useState<"link" | "msg" | "">("");
   const [erroLocal, setErroLocal] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [lista, setLista] = useState<Array<{ slug: string; atualizadoEm: string; nome?: string }>>(
+    [],
+  );
 
   function set<K extends keyof typeof LINK_INICIAL>(k: K, v: (typeof LINK_INICIAL)[K]) {
     setForm((f) => ({ ...f, [k]: v }));
   }
 
-  function aplicarCola() {
-    const p = parseColaCliente(form.colar);
-    setForm((f) => ({
-      ...f,
-      nome: p.nome || f.nome,
-      cpf: p.cpf ? mascaraCpf(p.cpf) : f.cpf,
-      dataNascimento: p.dataNascimento || f.dataNascimento,
-      cidade: p.cidade || f.cidade,
-      uf: p.cidade?.toLowerCase().includes("paulo") ? "SP" : f.uf,
-      telefone: p.telefone ? mascaraTelefone(p.telefone) : f.telefone,
-    }));
+  async function carregarLista() {
+    try {
+      const r = await adminListarConvites({ data: { session } });
+      if (r.success) {
+        setLista(
+          r.items.map((it) => ({
+            slug: it.slug,
+            atualizadoEm: it.atualizadoEm,
+            nome: it.convite.nome,
+          })),
+        );
+      }
+    } catch {
+      /* ignore */
+    }
   }
 
-  function gerar(e: React.FormEvent) {
+  useEffect(() => {
+    void carregarLista();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session]);
+
+  function aplicarCola() {
+    const p = parseColaCliente(form.colar);
+    const hosp = getHospitalById(form.hospitalId)?.name;
+    setForm((f) => {
+      const nome = p.nome || f.nome;
+      const slug =
+        f.slug.trim() ||
+        sugerirSlugConvite(nome, hosp);
+      return {
+        ...f,
+        nome,
+        cpf: p.cpf ? mascaraCpf(p.cpf) : f.cpf,
+        dataNascimento: p.dataNascimento || f.dataNascimento,
+        cidade: p.cidade || f.cidade,
+        uf: p.cidade?.toLowerCase().includes("paulo") ? "SP" : f.uf,
+        telefone: p.telefone ? mascaraTelefone(p.telefone) : f.telefone,
+        slug,
+      };
+    });
+  }
+
+  function onNomeBlur() {
+    if (form.slug.trim()) return;
+    const hosp = getHospitalById(form.hospitalId)?.name;
+    set("slug", sugerirSlugConvite(form.nome, hosp));
+  }
+
+  async function gerar(e: React.FormEvent) {
     e.preventDefault();
     setErroLocal("");
     setCopiado("");
@@ -676,20 +713,48 @@ function FormularioLinkCliente() {
       setErroLocal("Informe pelo menos nome ou CPF.");
       return;
     }
-    const base = typeof window !== "undefined" ? window.location.origin : "https://meuatestado.xyz";
-    const { url: link } = montarUrlConvite(base, {
-      hospitalId: form.hospitalId,
-      nome: form.nome,
-      cpf: form.cpf,
-      dataNascimento: form.dataNascimento,
-      cidade: form.cidade,
-      uf: form.uf,
-      telefone: form.telefone,
-      email: form.email,
-    });
-    const zap = mensagemWhatsAppConvite(form.nome, link);
-    setUrl(link);
-    setMsgZap(zap);
+    const slug =
+      form.slug.trim() ||
+      sugerirSlugConvite(form.nome, getHospitalById(form.hospitalId)?.name);
+    if (!slug) {
+      setErroLocal("Defina o link amigável (ex: gabriela-teste-upa).");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const r = await adminSalvarConvite({
+        data: {
+          session,
+          slug,
+          convite: {
+            hospitalId: form.hospitalId,
+            nome: form.nome,
+            cpf: form.cpf,
+            dataNascimento: form.dataNascimento,
+            cidade: form.cidade,
+            uf: form.uf,
+            telefone: form.telefone,
+            email: form.email,
+          },
+        },
+      });
+      if (!r.success) {
+        setErroLocal(r.message);
+        return;
+      }
+      const base = typeof window !== "undefined" ? window.location.origin : "https://meuatestado.xyz";
+      const link = montarUrlConviteAmigavel(base, r.slug);
+      const zap = mensagemWhatsAppConvite(form.nome, link);
+      setForm((f) => ({ ...f, slug: r.slug }));
+      setUrl(link);
+      setMsgZap(zap);
+      await carregarLista();
+    } catch (err) {
+      setErroLocal(err instanceof Error ? err.message : "Falha ao salvar o link");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function copiar(texto: string, tipo: "link" | "msg") {
@@ -711,12 +776,14 @@ function FormularioLinkCliente() {
 
   return (
     <form
-      onSubmit={gerar}
+      onSubmit={(e) => void gerar(e)}
       className="mt-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
     >
       <h2 className="text-lg font-bold text-slate-900">Link personalizado pro cliente</h2>
       <p className="mt-1 text-sm text-slate-500">
-        Monta um link com hospital e dados já preenchidos. A cliente abre e continua do sintomas.
+        Defina um endereço curto (ex:{" "}
+        <span className="font-mono text-slate-700">gabriela-teste-upa</span>) com hospital e dados já
+        preenchidos.
       </p>
 
       <label className="mt-5 block text-sm font-medium text-slate-700">
@@ -760,7 +827,31 @@ function FormularioLinkCliente() {
             className={fieldClass()}
             value={form.nome}
             onChange={(e) => set("nome", e.target.value)}
+            onBlur={onNomeBlur}
           />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700 sm:col-span-2">
+          Link amigável
+          <div className="mt-1 flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+            <span className="shrink-0 text-slate-400">meuatestado.xyz/c/</span>
+            <input
+              className="min-w-0 flex-1 bg-transparent font-mono text-slate-900 outline-none"
+              value={form.slug}
+              onChange={(e) =>
+                set(
+                  "slug",
+                  e.target.value
+                    .toLowerCase()
+                    .replace(/[^a-z0-9-]/g, "-")
+                    .replace(/-{2,}/g, "-"),
+                )
+              }
+              placeholder="gabriela-teste-upa"
+              required
+            />
+          </div>
+          <p className="mt-1 text-xs text-slate-400">Só letras, números e hífen. Pode reusar o mesmo nome pra atualizar.</p>
         </label>
 
         <label className="text-sm font-medium text-slate-700">
@@ -829,16 +920,17 @@ function FormularioLinkCliente() {
 
       <button
         type="submit"
-        className="mt-5 rounded-lg bg-[#00995D] px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90"
+        disabled={busy}
+        className="mt-5 rounded-lg bg-[#00995D] px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50"
       >
-        Gerar link
+        {busy ? "Salvando…" : "Salvar e gerar link"}
       </button>
 
       {url ? (
         <div className="mt-5 space-y-3 rounded-lg border border-emerald-200 bg-emerald-50/60 p-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Link</p>
-            <p className="mt-1 break-all text-sm text-slate-800">{url}</p>
+            <p className="mt-1 break-all font-mono text-sm text-slate-800">{url}</p>
             <div className="mt-2 flex flex-wrap gap-2">
               <button
                 type="button"
@@ -869,6 +961,33 @@ function FormularioLinkCliente() {
               {msgZap}
             </pre>
           </div>
+        </div>
+      ) : null}
+
+      {lista.length > 0 ? (
+        <div className="mt-6 border-t border-slate-100 pt-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Links recentes</p>
+          <ul className="mt-2 space-y-1.5 text-sm">
+            {lista.slice(0, 12).map((it) => (
+              <li key={it.slug} className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  className="font-mono text-[#00995D] hover:underline"
+                  onClick={() => {
+                    const base =
+                      typeof window !== "undefined" ? window.location.origin : "https://meuatestado.xyz";
+                    const link = montarUrlConviteAmigavel(base, it.slug);
+                    setUrl(link);
+                    setMsgZap(mensagemWhatsAppConvite(it.nome, link));
+                    set("slug", it.slug);
+                  }}
+                >
+                  /c/{it.slug}
+                </button>
+                <span className="text-xs text-slate-400">{it.nome || "—"}</span>
+              </li>
+            ))}
+          </ul>
         </div>
       ) : null}
     </form>

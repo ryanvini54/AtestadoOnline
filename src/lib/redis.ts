@@ -61,4 +61,5 @@ export function getRedis(): Redis | null {
 export const REDIS_KEYS = {
   admin: "meuatestado:admin-v1",
   validacoes: "meuatestado:validacoes-v1",
+  convites: "meuatestado:convites-v1",
 } as const;

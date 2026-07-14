@@ -15,6 +15,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as SolicitarAtestadoIndexRouteImport } from './routes/solicitar-atestado.index'
 import { Route as ValidarTokenRouteImport } from './routes/validar.$token'
 import { Route as SolicitarAtestadoStepRouteImport } from './routes/solicitar-atestado.$step'
+import { Route as CSlugRouteImport } from './routes/c.$slug'
 
 const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
   id: '/sitemap.xml',
@@ -46,6 +47,11 @@ const SolicitarAtestadoStepRoute = SolicitarAtestadoStepRouteImport.update({
   path: '/solicitar-atestado/$step',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CSlugRoute = CSlugRouteImport.update({
+  id: '/c/$slug',
+  path: '/c/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -54,6 +60,7 @@ export interface FileRoutesByFullPath {
   '/solicitar-atestado/$step': typeof SolicitarAtestadoStepRoute
   '/validar/$token': typeof ValidarTokenRoute
   '/solicitar-atestado/': typeof SolicitarAtestadoIndexRoute
+  '/c/$slug': typeof CSlugRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -62,6 +69,7 @@ export interface FileRoutesByTo {
   '/solicitar-atestado/$step': typeof SolicitarAtestadoStepRoute
   '/validar/$token': typeof ValidarTokenRoute
   '/solicitar-atestado': typeof SolicitarAtestadoIndexRoute
+  '/c/$slug': typeof CSlugRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -71,6 +79,7 @@ export interface FileRoutesById {
   '/solicitar-atestado/$step': typeof SolicitarAtestadoStepRoute
   '/validar/$token': typeof ValidarTokenRoute
   '/solicitar-atestado/': typeof SolicitarAtestadoIndexRoute
+  '/c/$slug': typeof CSlugRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -81,6 +90,7 @@ export interface FileRouteTypes {
     | '/solicitar-atestado/$step'
     | '/validar/$token'
     | '/solicitar-atestado/'
+    | '/c/$slug'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -89,6 +99,7 @@ export interface FileRouteTypes {
     | '/solicitar-atestado/$step'
     | '/validar/$token'
     | '/solicitar-atestado'
+    | '/c/$slug'
   id:
     | '__root__'
     | '/'
@@ -97,6 +108,7 @@ export interface FileRouteTypes {
     | '/solicitar-atestado/$step'
     | '/validar/$token'
     | '/solicitar-atestado/'
+    | '/c/$slug'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -106,6 +118,7 @@ export interface RootRouteChildren {
   SolicitarAtestadoStepRoute: typeof SolicitarAtestadoStepRoute
   ValidarTokenRoute: typeof ValidarTokenRoute
   SolicitarAtestadoIndexRoute: typeof SolicitarAtestadoIndexRoute
+  CSlugRoute: typeof CSlugRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -152,6 +165,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SolicitarAtestadoStepRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/c/$slug': {
+      id: '/c/$slug'
+      path: '/c/$slug'
+      fullPath: '/c/$slug'
+      preLoaderRoute: typeof CSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -162,6 +182,7 @@ const rootRouteChildren: RootRouteChildren = {
   SolicitarAtestadoStepRoute: SolicitarAtestadoStepRoute,
   ValidarTokenRoute: ValidarTokenRoute,
   SolicitarAtestadoIndexRoute: SolicitarAtestadoIndexRoute,
+  CSlugRoute: CSlugRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

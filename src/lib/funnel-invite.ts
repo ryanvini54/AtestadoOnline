@@ -187,6 +187,36 @@ export function montarUrlConvite(
   return { url, step, token };
 }
 
+/** Link curto definido pelo admin: /c/gabriela-teste-upa */
+export function montarUrlConviteAmigavel(baseUrl: string, slug: string) {
+  const base = baseUrl.replace(/\/$/, "");
+  const s = slug
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return `${base}/c/${s}`;
+}
+
+export function sugerirSlugConvite(nome: string, hospitalNome?: string) {
+  const primeiro = (nome || "").trim().split(/\s+/)[0] || "cliente";
+  const hosp = (hospitalNome || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "")
+    .slice(0, 12);
+  const base = `${primeiro}-${hosp || "atestado"}`
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return base.slice(0, 40) || "cliente";
+}
+
 export function mensagemWhatsAppConvite(nome: string | undefined, url: string) {
   const primeiro = (nome || "").trim().split(/\s+/)[0] || "olá";
   return [

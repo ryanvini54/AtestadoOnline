@@ -1,0 +1,81 @@
+import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
+import {
+  codificarConvite,
+  limparConvite,
+  sugerirPassoConvite,
+  type ConviteCliente,
+} from "./funnel-invite.ts";
+import {
+  buscarConviteSlug,
+  listarConvites,
+  normalizarSlug,
+  salvarConviteSlug,
+} from "./convite-store.ts";
+import { validarSessaoAdmin } from "./admin-store.ts";
+
+const conviteFields = z.object({
+  hospitalId: z.string().optional(),
+  nome: z.string().optional(),
+  cpf: z.string().optional(),
+  dataNascimento: z.string().optional(),
+  cidade: z.string().optional(),
+  uf: z.string().optional(),
+  telefone: z.string().optional(),
+  email: z.string().optional(),
+  step: z.number().int().min(1).max(10).optional(),
+});
+
+export const adminSalvarConvite = createServerFn({ method: "POST" })
+  .inputValidator((d: unknown) =>
+    z
+      .object({
+        session: z.string().min(1),
+        slug: z.string().min(3).max(64),
+        convite: conviteFields,
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }) => {
+    if (!validarSessaoAdmin(data.session)) {
+      return { success: false as const, message: "Sessão admin inválida ou expirada" };
+    }
+    const r = await salvarConviteSlug(data.slug, data.convite as ConviteCliente);
+    if (!r.success) return r;
+    const slug = r.record.slug;
+    return {
+      success: true as const,
+      slug,
+      path: `/c/${slug}`,
+      record: r.record,
+    };
+  });
+
+export const adminListarConvites = createServerFn({ method: "POST" })
+  .inputValidator((d: unknown) => z.object({ session: z.string().min(1) }).parse(d))
+  .handler(async ({ data }) => {
+    if (!validarSessaoAdmin(data.session)) {
+      return { success: false as const, message: "Sessão admin inválida ou expirada" };
+    }
+    const items = await listarConvites(80);
+    return { success: true as const, items };
+  });
+
+export const obterConviteSlug = createServerFn({ method: "GET" })
+  .inputValidator((d: unknown) => z.object({ slug: z.string().min(1).max(64) }).parse(d))
+  .handler(async ({ data }) => {
+    const rec = await buscarConviteSlug(data.slug);
+    if (!rec) {
+      return { success: false as const, message: "Link não encontrado" };
+    }
+    const limpo = limparConvite(rec.convite);
+    const step = sugerirPassoConvite(limpo);
+    const token = codificarConvite({ ...limpo, step });
+    return {
+      success: true as const,
+      slug: normalizarSlug(rec.slug),
+      step,
+      token,
+      convite: limpo,
+    };
+  });
