@@ -48,10 +48,16 @@ import {
   saveFunnelState,
   type FunnelFormData,
 } from "@/lib/funnel-persist";
+import { aplicarConviteNoForm, decodificarConvite } from "@/lib/funnel-invite";
 
 const TIPO_ATESTADO_PADRAO = "Atestado para Trabalho";
 
 export const Route = createFileRoute("/solicitar-atestado/$step")({
+  validateSearch: (search: Record<string, unknown>): { i?: string } => {
+    const raw = search.i;
+    if (typeof raw === "string" && raw.trim()) return { i: raw.trim() };
+    return {};
+  },
   head: () => ({
     meta: [
       { title: "Solicitar Atestado — Meu Atestado" },
@@ -120,6 +126,7 @@ const FASE_MS = 2600;
 
 function Page() {
   const { step: stepParam } = Route.useParams();
+  const search = Route.useSearch();
   const navigate = useNavigate();
   const stepParsed = Number(stepParam);
   const step = stepParsed >= 1 && stepParsed <= TOTAL_ETAPAS ? stepParsed : 1;
@@ -138,7 +145,7 @@ function Page() {
   const [camposAuto, setCamposAuto] = useState({ nome: false, nascimento: false });
   const [pixCopiado, setPixCopiado] = useState(false);
   const ultimoCpfConsultado = useRef("");
-
+  const bootstrapFeito = useRef(false);
   useEffect(() => {
     void adminRegistrarAcesso({
       data: { path: `/solicitar-atestado/${step}`, step: String(step) },
@@ -186,26 +193,64 @@ function Page() {
 
   function goToStep(n: number) {
     const next = Math.min(TOTAL_ETAPAS, Math.max(1, n));
-    navigate({ to: "/solicitar-atestado/$step", params: { step: String(next) } });
+    navigate({
+      to: "/solicitar-atestado/$step",
+      params: { step: String(next) },
+      search: {},
+    });
   }
 
   useEffect(() => {
     if (stepParam !== String(step)) {
-      navigate({ to: "/solicitar-atestado/$step", params: { step: String(step) }, replace: true });
+      navigate({
+        to: "/solicitar-atestado/$step",
+        params: { step: String(step) },
+        search: (prev) => prev,
+        replace: true,
+      });
     }
   }, [stepParam, step, navigate]);
 
   useEffect(() => {
+    if (bootstrapFeito.current) return;
+    bootstrapFeito.current = true;
+
+    const convite = decodificarConvite(search.i);
     const saved = loadFunnelState();
-    if (saved) {
-      setForm({ ...FORM_INICIAL, ...saved.form, tipoAtestado: TIPO_ATESTADO_PADRAO, aceitaCienteMedico: true });
+
+    if (convite) {
+      // Link personalizado do admin: sobrescreve rascunho anterior
+      const base = { ...FORM_INICIAL, tipoAtestado: TIPO_ATESTADO_PADRAO, aceitaCienteMedico: true };
+      const next = aplicarConviteNoForm(base, convite);
+      setForm(next);
+      setClinicas([]);
+      setSelecionada(null);
+      if (next.nome && next.dataNascimento) {
+        setCamposAuto({ nome: true, nascimento: true });
+        const dig = next.cpf.replace(/\D/g, "");
+        if (dig.length === 11) ultimoCpfConsultado.current = dig;
+      }
+      navigate({
+        to: "/solicitar-atestado/$step",
+        params: { step: String(step) },
+        search: {},
+        replace: true,
+      });
+    } else if (saved) {
+      setForm({
+        ...FORM_INICIAL,
+        ...saved.form,
+        tipoAtestado: TIPO_ATESTADO_PADRAO,
+        aceitaCienteMedico: true,
+      });
       setClinicas(saved.clinicas);
       setSelecionada(saved.selecionada);
     }
+
     const img = loadFunnelPreviewImage();
-    if (img) setPreviewImage(img);
+    if (img && !convite) setPreviewImage(img);
     setPersistReady(true);
-  }, []);
+  }, [search.i, step, navigate]);
 
   useEffect(() => {
     if (!persistReady) return;

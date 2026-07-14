@@ -10,6 +10,11 @@ import {
 import { HOSPITALS } from "@/lib/hospitais";
 import { MOTIVOS_SAUDE } from "@/lib/cid-categorias";
 import { UFS, mascaraCep, mascaraCpf, mascaraTelefone } from "@/lib/funnel-utils";
+import {
+  mensagemWhatsAppConvite,
+  montarUrlConvite,
+  normalizarDataNascConvite,
+} from "@/lib/funnel-invite";
 
 export const Route = createFileRoute("/MfcgzQhVNZkBWLL")({
   head: () => ({
@@ -86,7 +91,7 @@ function AdminPage() {
   const [loadingDash, setLoadingDash] = useState(false);
   const [erro, setErro] = useState("");
   const [busca, setBusca] = useState("");
-  const [tab, setTab] = useState<"leads" | "manual" | "acessos">("leads");
+  const [tab, setTab] = useState<"leads" | "link" | "manual" | "acessos">("leads");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState("");
 
@@ -130,7 +135,7 @@ function AdminPage() {
   }, [session, carregar]);
 
   const leads = useMemo(() => {
-    if (!dash || !("solicitacoes" in dash)) return [] as Lead[];
+    if (!dash || !("success" in dash) || !dash.success) return [] as Lead[];
     const q = busca.trim().toLowerCase();
     if (!q) return dash.solicitacoes;
     return dash.solicitacoes.filter(
@@ -336,6 +341,15 @@ function AdminPage() {
           </button>
           <button
             type="button"
+            onClick={() => setTab("link")}
+            className={`rounded-lg px-4 py-2 text-sm font-semibold ${
+              tab === "link" ? "bg-[#00995D] text-white" : "border bg-white text-slate-700"
+            }`}
+          >
+            Link cliente
+          </button>
+          <button
+            type="button"
             onClick={() => setTab("manual")}
             className={`rounded-lg px-4 py-2 text-sm font-semibold ${
               tab === "manual" ? "bg-[#00995D] text-white" : "border bg-white text-slate-700"
@@ -361,6 +375,8 @@ function AdminPage() {
             />
           ) : null}
         </div>
+
+        {tab === "link" ? <FormularioLinkCliente /> : null}
 
         {tab === "manual" && session ? (
           <FormularioManual
@@ -516,7 +532,7 @@ function AdminPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {dash && "acessos" in dash && dash.acessos.length > 0 ? (
+                  {dash && dash.success && dash.acessos.length > 0 ? (
                     dash.acessos.map((a) => (
                       <tr key={a.id} className="border-t border-slate-100">
                         <td className="whitespace-nowrap px-4 py-3 text-slate-600">
@@ -541,6 +557,321 @@ function AdminPage() {
         ) : null}
       </main>
     </div>
+  );
+}
+
+const LINK_INICIAL = {
+  hospitalId: HOSPITALS.find((h) => h.name === "Unimed")?.id ?? HOSPITALS[0]?.id ?? "",
+  nome: "",
+  cpf: "",
+  dataNascimento: "",
+  cidade: "",
+  uf: "SP",
+  telefone: "",
+  email: "",
+  colar: "",
+};
+
+/** Tenta extrair nome / CPF / nasc / cidade de texto colado do WhatsApp */
+function parseColaCliente(texto: string) {
+  const linhas = texto
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  let nome = "";
+  let cpf = "";
+  let dataNascimento = "";
+  let cidade = "";
+  let telefone = "";
+
+  for (const linha of linhas) {
+    const soDigitos = linha.replace(/\D/g, "");
+    if (!cpf && soDigitos.length === 11 && !linha.includes("@")) {
+      // telefone celular BR começa em 11 e DDD; CPF tem 11 também — CPF costuma vir sem () e sem 9 após DDD único em linha
+      // Heurística: se parece data já não; se tem 11 dígitos e 3º dígito após DDD não seria...
+      // Preferências: linha só com dígitos/pontuação de CPF
+      if (/^[\d.\-\s]+$/.test(linha) && soDigitos.length === 11) {
+        cpf = soDigitos;
+        continue;
+      }
+    }
+    if (!dataNascimento) {
+      const dataMatch = linha.match(/(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}|\d{4}-\d{2}-\d{2})/);
+      if (dataMatch) {
+        dataNascimento = normalizarDataNascConvite(dataMatch[1]!);
+        continue;
+      }
+    }
+    if (!telefone && soDigitos.length >= 10 && soDigitos.length <= 13 && /tel|whats|zap|\(/i.test(linha) === false) {
+      // se já pegamos CPF com 11, outra linha com 10-11 pode ser tel
+      if (cpf && soDigitos.length >= 10 && soDigitos !== cpf) {
+        telefone = soDigitos.slice(-11);
+        continue;
+      }
+    }
+    if (!nome && /[a-zA-ZÀ-ÿ]{2,}/.test(linha) && !/^\d/.test(linha) && soDigitos.length < 8) {
+      // nome ou cidade — nome costuma ter 2+ palavras
+      if (linha.split(/\s+/).length >= 2 && !cidade) {
+        nome = linha;
+        continue;
+      }
+      if (!cidade && linha.split(/\s+/).length <= 4) {
+        cidade = linha;
+        continue;
+      }
+    }
+    if (nome && !cidade && /[a-zA-ZÀ-ÿ]/.test(linha) && soDigitos.length < 5) {
+      cidade = linha;
+    }
+  }
+
+  // Segunda passada: se sobrou uma linha “cidade” sem nome cheio
+  if (!cidade) {
+    for (const linha of linhas) {
+      if (linha === nome) continue;
+      const soDigitos = linha.replace(/\D/g, "");
+      if (/[a-zA-ZÀ-ÿ]/.test(linha) && soDigitos.length < 5 && linha.split(/\s+/).length <= 3) {
+        cidade = linha;
+        break;
+      }
+    }
+  }
+
+  return { nome, cpf, dataNascimento, cidade, telefone };
+}
+
+function FormularioLinkCliente() {
+  const [form, setForm] = useState(LINK_INICIAL);
+  const [url, setUrl] = useState("");
+  const [msgZap, setMsgZap] = useState("");
+  const [copiado, setCopiado] = useState<"link" | "msg" | "">("");
+  const [erroLocal, setErroLocal] = useState("");
+
+  function set<K extends keyof typeof LINK_INICIAL>(k: K, v: (typeof LINK_INICIAL)[K]) {
+    setForm((f) => ({ ...f, [k]: v }));
+  }
+
+  function aplicarCola() {
+    const p = parseColaCliente(form.colar);
+    setForm((f) => ({
+      ...f,
+      nome: p.nome || f.nome,
+      cpf: p.cpf ? mascaraCpf(p.cpf) : f.cpf,
+      dataNascimento: p.dataNascimento || f.dataNascimento,
+      cidade: p.cidade || f.cidade,
+      uf: p.cidade?.toLowerCase().includes("paulo") ? "SP" : f.uf,
+      telefone: p.telefone ? mascaraTelefone(p.telefone) : f.telefone,
+    }));
+  }
+
+  function gerar(e: React.FormEvent) {
+    e.preventDefault();
+    setErroLocal("");
+    setCopiado("");
+    if (!form.hospitalId) {
+      setErroLocal("Selecione o hospital.");
+      return;
+    }
+    if (!form.nome.trim() && !form.cpf.replace(/\D/g, "")) {
+      setErroLocal("Informe pelo menos nome ou CPF.");
+      return;
+    }
+    const base = typeof window !== "undefined" ? window.location.origin : "https://meuatestado.xyz";
+    const { url: link } = montarUrlConvite(base, {
+      hospitalId: form.hospitalId,
+      nome: form.nome,
+      cpf: form.cpf,
+      dataNascimento: form.dataNascimento,
+      cidade: form.cidade,
+      uf: form.uf,
+      telefone: form.telefone,
+      email: form.email,
+    });
+    const zap = mensagemWhatsAppConvite(form.nome, link);
+    setUrl(link);
+    setMsgZap(zap);
+  }
+
+  async function copiar(texto: string, tipo: "link" | "msg") {
+    try {
+      await navigator.clipboard.writeText(texto);
+      setCopiado(tipo);
+      setTimeout(() => setCopiado(""), 2000);
+    } catch {
+      setErroLocal("Não foi possível copiar. Selecione o texto manualmente.");
+    }
+  }
+
+  function abrirWhatsApp() {
+    const tel = form.telefone.replace(/\D/g, "");
+    const wa = tel.length >= 10 ? (tel.startsWith("55") ? tel : `55${tel}`) : "";
+    const text = encodeURIComponent(msgZap || mensagemWhatsAppConvite(form.nome, url));
+    window.open(wa ? `https://wa.me/${wa}?text=${text}` : `https://wa.me/?text=${text}`, "_blank", "noopener,noreferrer");
+  }
+
+  return (
+    <form
+      onSubmit={gerar}
+      className="mt-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
+    >
+      <h2 className="text-lg font-bold text-slate-900">Link personalizado pro cliente</h2>
+      <p className="mt-1 text-sm text-slate-500">
+        Monta um link com hospital e dados já preenchidos. A cliente abre e continua do sintomas.
+      </p>
+
+      <label className="mt-5 block text-sm font-medium text-slate-700">
+        Colar mensagem do WhatsApp (opcional)
+        <textarea
+          className={`${fieldClass()} min-h-[88px] font-mono text-xs`}
+          placeholder={"Gabriela Carvalho de Andrade\n01720651868\n19/05/2006\nSão Paulo"}
+          value={form.colar}
+          onChange={(e) => set("colar", e.target.value)}
+        />
+      </label>
+      <button
+        type="button"
+        onClick={aplicarCola}
+        disabled={!form.colar.trim()}
+        className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+      >
+        Extrair dados do texto
+      </button>
+
+      <div className="mt-5 grid gap-4 sm:grid-cols-2">
+        <label className="text-sm font-medium text-slate-700 sm:col-span-2">
+          Hospital / unidade
+          <select
+            className={fieldClass()}
+            value={form.hospitalId}
+            onChange={(e) => set("hospitalId", e.target.value)}
+            required
+          >
+            {HOSPITALS.map((h) => (
+              <option key={h.id} value={h.id}>
+                {h.name}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="text-sm font-medium text-slate-700 sm:col-span-2">
+          Nome completo
+          <input
+            className={fieldClass()}
+            value={form.nome}
+            onChange={(e) => set("nome", e.target.value)}
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          CPF
+          <input
+            className={fieldClass()}
+            value={form.cpf}
+            onChange={(e) => set("cpf", mascaraCpf(e.target.value))}
+            inputMode="numeric"
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          Nascimento
+          <input
+            className={fieldClass()}
+            value={form.dataNascimento}
+            onChange={(e) => set("dataNascimento", normalizarDataNascConvite(e.target.value))}
+            placeholder="19/05/2006"
+            inputMode="numeric"
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          Cidade
+          <input
+            className={fieldClass()}
+            value={form.cidade}
+            onChange={(e) => set("cidade", e.target.value)}
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          UF
+          <select className={fieldClass()} value={form.uf} onChange={(e) => set("uf", e.target.value)}>
+            {UFS.map((u) => (
+              <option key={u} value={u}>
+                {u}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          WhatsApp do cliente (pra abrir conversa)
+          <input
+            className={fieldClass()}
+            value={form.telefone}
+            onChange={(e) => set("telefone", mascaraTelefone(e.target.value))}
+            inputMode="tel"
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          E-mail (opcional)
+          <input
+            type="email"
+            className={fieldClass()}
+            value={form.email}
+            onChange={(e) => set("email", e.target.value)}
+          />
+        </label>
+      </div>
+
+      {erroLocal ? <p className="mt-3 text-sm text-red-600">{erroLocal}</p> : null}
+
+      <button
+        type="submit"
+        className="mt-5 rounded-lg bg-[#00995D] px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90"
+      >
+        Gerar link
+      </button>
+
+      {url ? (
+        <div className="mt-5 space-y-3 rounded-lg border border-emerald-200 bg-emerald-50/60 p-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Link</p>
+            <p className="mt-1 break-all text-sm text-slate-800">{url}</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void copiar(url, "link")}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
+              >
+                {copiado === "link" ? "Copiado!" : "Copiar link"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void copiar(msgZap, "msg")}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
+              >
+                {copiado === "msg" ? "Copiado!" : "Copiar mensagem"}
+              </button>
+              <button
+                type="button"
+                onClick={abrirWhatsApp}
+                className="rounded-lg bg-[#25D366] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90"
+              >
+                Abrir WhatsApp
+              </button>
+            </div>
+          </div>
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Mensagem</p>
+            <pre className="mt-1 whitespace-pre-wrap rounded-md bg-white/80 p-3 text-xs text-slate-700">
+              {msgZap}
+            </pre>
+          </div>
+        </div>
+      ) : null}
+    </form>
   );
 }
 
