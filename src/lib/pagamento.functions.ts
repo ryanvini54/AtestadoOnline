@@ -11,6 +11,8 @@ import {
 import { enviarPedidoUtmify, toUtmifyUtc } from "./utmify.ts";
 import { calcularTotalPedido, ORDER_BUMP_PACOTE3, ORDER_BUMP_QR, precoPorDias } from "./precos-atestado.ts";
 import type { TrackingUtms } from "./utm.ts";
+import { atualizarSolicitacao, listarSolicitacoes, marcarPagoPorCpf } from "./admin-store.ts";
+import { buildAtestadoPdfBytes } from "./atestado-pdf.ts";
 
 const trackingSchema = z.object({
   src: z.string().nullable().optional(),
@@ -272,6 +274,106 @@ export const consultarPagamentoPix = createServerFn({ method: "POST" })
         qrImage: reg.qrImage,
       };
     } catch (err) {
+      return { success: false as const, message: clientSafeError(err) };
+    }
+  });
+
+function bytesToDataUrl(bytes: Uint8Array) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
+  return `data:application/pdf;base64,${btoa(bin)}`;
+}
+
+/** PDF final sem marca d'água — só se o Pix do pedido estiver pago. */
+export const baixarPdfAposPagamento = createServerFn({ method: "POST" })
+  .inputValidator((d: unknown) =>
+    z
+      .object({
+        orderId: z.string().min(1),
+        cpf: z.string().min(11),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }) => {
+    try {
+      let reg = await buscarPagamentoPorOrder(data.orderId);
+      if (!reg) {
+        return { success: false as const, message: "Pedido não encontrado." };
+      }
+
+      if (reg.status !== "paid") {
+        try {
+          const remote = await buscarTransacao(reg.transactionId);
+          const st = remote.status.toUpperCase();
+          if (st === "APPROVED" || st === "PAID" || st === "COMPLETED") {
+            const paidAt = remote.paidAt || new Date().toISOString();
+            reg =
+              (await atualizarPagamento(reg.orderId, {
+                status: "paid",
+                paidAt,
+                paidAtUtc: toUtmifyUtc(paidAt),
+                feeAmount: remote.feeAmount ?? reg.feeAmount,
+                netAmount: remote.netAmount ?? reg.netAmount,
+              })) || { ...reg, status: "paid" };
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+
+      if (reg.status !== "paid") {
+        return { success: false as const, message: "Pagamento ainda não confirmado." };
+      }
+
+      const cpf = data.cpf.replace(/\D/g, "");
+      if (cpf !== reg.customer.document.replace(/\D/g, "")) {
+        return { success: false as const, message: "CPF não confere com o pagamento." };
+      }
+
+      await marcarPagoPorCpf(cpf);
+
+      const all = await listarSolicitacoes();
+      const candidatas = all
+        .filter((s) => s.cpf.replace(/\D/g, "") === cpf)
+        .sort((a, b) => (a.criadoEm < b.criadoEm ? 1 : -1));
+      const registro =
+        candidatas.find((s) => s.input?.cid && s.tokenValidacao) || candidatas[0];
+
+      if (!registro?.input?.cid || !registro.tokenValidacao) {
+        return {
+          success: false as const,
+          message:
+            "Não encontramos a prévia do atestado. Fale no WhatsApp que liberamos o PDF pra você.",
+        };
+      }
+
+      const bytes = await buildAtestadoPdfBytes({
+        ...registro.input,
+        validacaoUrl: registro.validacaoUrl,
+        marcaDagua: false,
+      });
+
+      await atualizarSolicitacao(registro.id, {
+        status: "entregue",
+        entregueEm: new Date().toISOString(),
+        pdfFinalGeradoEm: new Date().toISOString(),
+      });
+
+      const filename = `atestado-${registro.paciente
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-zA-Z0-9]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .toLowerCase()
+        .slice(0, 40)}.pdf`;
+
+      return {
+        success: true as const,
+        pdf: bytesToDataUrl(bytes),
+        filename,
+      };
+    } catch (err) {
+      console.error("[baixarPdfAposPagamento]", err);
       return { success: false as const, message: clientSafeError(err) };
     }
   });

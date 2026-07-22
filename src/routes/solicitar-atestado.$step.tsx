@@ -39,7 +39,7 @@ import {
   montarMensagemWhatsAppComprovante,
   PIX_PAGAMENTO,
 } from "@/lib/pagamento-pix";
-import { criarPagamentoPix, consultarPagamentoPix } from "@/lib/pagamento.functions";
+import { criarPagamentoPix, consultarPagamentoPix, baixarPdfAposPagamento } from "@/lib/pagamento.functions";
 import { carregarUtms, capturarUtmsDaUrl } from "@/lib/utm";
 import { trackMetaEvent } from "@/lib/tracking-pixels";
 import { calcularTotalPedido, formatarPreco, labelDias, ORDER_BUMP_PACOTE3, ORDER_BUMP_QR, PLANOS_DIAS, precoPorDias } from "@/lib/precos-atestado";
@@ -152,6 +152,7 @@ function Page() {
   const [pixEmv, setPixEmv] = useState<string | null>(null);
   const [pixQrImage, setPixQrImage] = useState<string | null>(null);
   const [pixStatus, setPixStatus] = useState<"idle" | "pending" | "paid">("idle");
+  const [pdfBaixando, setPdfBaixando] = useState(false);
   const ultimoCpfConsultado = useRef("");
   const bootstrapFeito = useRef(false);
   const pixPaidFired = useRef(false);
@@ -690,6 +691,34 @@ function Page() {
       dias: labelDias(form.diasAfastamento || 1),
     });
     window.open(linkWhatsAppComprovante(mensagem), "_blank", "noopener,noreferrer");
+  }
+
+  async function baixarPdfFinalPago() {
+    if (!pixOrderId) {
+      setErro("Pedido de pagamento não encontrado.");
+      return;
+    }
+    setPdfBaixando(true);
+    setErro(null);
+    try {
+      const r = await baixarPdfAposPagamento({
+        data: { orderId: pixOrderId, cpf: form.cpf },
+      });
+      if (!r.success) {
+        setErro(r.message);
+        return;
+      }
+      const a = document.createElement("a");
+      a.href = r.pdf;
+      a.download = r.filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "Não foi possível baixar o PDF.");
+    } finally {
+      setPdfBaixando(false);
+    }
   }
 
   return (
@@ -1326,10 +1355,10 @@ function Page() {
                   rel="noopener noreferrer"
                 >
                   <MessageCircle size={18} />
-                  Precisa de ajuda? WhatsApp
+                  Precisa de ajuda? WhatsApp Dra. Julia
                 </a>
                 <p className="pagamento-whatsapp-hint">
-                  WhatsApp: {PIX_PAGAMENTO.whatsappDisplay}
+                  WhatsApp: {PIX_PAGAMENTO.whatsappDisplay} — Dra. Julia Strovit
                 </p>
               </div>
 
@@ -1352,8 +1381,8 @@ function Page() {
               </div>
 
               <p className="pagamento-legal">
-                Após a confirmação automática do Pix de {formatarPreco(totalPedido)}, enviaremos o PDF final do atestado
-                sem marca d&apos;água para o e-mail informado.
+                Após a confirmação automática do Pix de {formatarPreco(totalPedido)}, você baixa o PDF final do atestado
+                sem marca d&apos;água nesta mesma tela.
               </p>
             </div>
           </div>
@@ -1369,17 +1398,29 @@ function Page() {
               <p>
                 {pixStatus === "paid" ? (
                   <>
-                    Recebemos o Pix de <strong>{formatarPreco(totalPedido)}</strong>. Em breve o PDF final do atestado
-                    (sem marca d&apos;água) chega em <strong>{form.email}</strong>.
+                    Recebemos o Pix de <strong>{formatarPreco(totalPedido)}</strong>. Seu atestado final (sem marca
+                    d&apos;água) está pronto para baixar.
                   </>
                 ) : (
                   <>
-                    Assim que confirmarmos o Pix de <strong>{formatarPreco(totalPedido)}</strong>, enviaremos o PDF final
-                    do atestado (sem marca d&apos;água) para <strong>{form.email}</strong>.
+                    Assim que confirmarmos o Pix de <strong>{formatarPreco(totalPedido)}</strong>, você poderá baixar o
+                    PDF final do atestado (sem marca d&apos;água) nesta tela.
                   </>
                 )}
               </p>
             </div>
+
+            {pixStatus === "paid" ? (
+              <button
+                type="button"
+                className="btn-proximo"
+                style={{ width: "100%", marginTop: "1rem" }}
+                disabled={pdfBaixando}
+                onClick={() => void baixarPdfFinalPago()}
+              >
+                {pdfBaixando ? "Preparando PDF…" : "Baixar PDF final (sem marca d'água)"}
+              </button>
+            ) : null}
 
             {pixEmv && pixStatus !== "paid" ? (
               <div className="pagamento-pix-box" style={{ marginTop: "1rem" }}>
@@ -1416,10 +1457,10 @@ function Page() {
               rel="noopener noreferrer"
             >
               <MessageCircle size={18} />
-              Falar no WhatsApp
+              Falar com Dra. Julia no WhatsApp
             </a>
             <p className="pagamento-whatsapp-hint">
-              WhatsApp: {PIX_PAGAMENTO.whatsappDisplay}
+              WhatsApp: {PIX_PAGAMENTO.whatsappDisplay} — Dra. Julia Strovit
             </p>
           </div>
         )}

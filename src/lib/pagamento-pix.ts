@@ -1,9 +1,10 @@
 export const PIX_PAGAMENTO = {
+  /** Mantido só como fallback legado — o Pix dinâmico vem do gateway */
   chave: "b5182bd1-b63c-47c8-b694-1cacd72637a3",
-  nome: "Luiz Felipe",
+  nome: "Dra. Julia Strovit",
   banco: "Banco Inter",
-  whatsapp: "5516981048999",
-  whatsappDisplay: "+55 16 98104-8999",
+  whatsapp: "5531973397142",
+  whatsappDisplay: "(31) 97339-7142",
 } as const;
 
 export function montarMensagemWhatsAppComprovante(params: {
@@ -20,7 +21,7 @@ export function montarMensagemWhatsAppComprovante(params: {
     `Motivo: ${params.doenca}`,
     `Período: ${params.dias}`,
     "",
-    "Segue o comprovante em anexo. Por favor, confirmar o pagamento e enviar o PDF final do atestado.",
+    "Pode me confirmar o pagamento e o PDF final?",
   ].join("\n");
 }
 
