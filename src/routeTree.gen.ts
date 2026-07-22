@@ -16,6 +16,7 @@ import { Route as SolicitarAtestadoIndexRouteImport } from './routes/solicitar-a
 import { Route as ValidarTokenRouteImport } from './routes/validar.$token'
 import { Route as SolicitarAtestadoStepRouteImport } from './routes/solicitar-atestado.$step'
 import { Route as CSlugRouteImport } from './routes/c.$slug'
+import { Route as ApiWebhooksPagamentoRouteImport } from './routes/api.webhooks.pagamento'
 
 const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
   id: '/sitemap.xml',
@@ -52,6 +53,11 @@ const CSlugRoute = CSlugRouteImport.update({
   path: '/c/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiWebhooksPagamentoRoute = ApiWebhooksPagamentoRouteImport.update({
+  id: '/api/webhooks/pagamento',
+  path: '/api/webhooks/pagamento',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -61,6 +67,7 @@ export interface FileRoutesByFullPath {
   '/validar/$token': typeof ValidarTokenRoute
   '/solicitar-atestado/': typeof SolicitarAtestadoIndexRoute
   '/c/$slug': typeof CSlugRoute
+  '/api/webhooks/pagamento': typeof ApiWebhooksPagamentoRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -70,6 +77,7 @@ export interface FileRoutesByTo {
   '/validar/$token': typeof ValidarTokenRoute
   '/solicitar-atestado': typeof SolicitarAtestadoIndexRoute
   '/c/$slug': typeof CSlugRoute
+  '/api/webhooks/pagamento': typeof ApiWebhooksPagamentoRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -80,6 +88,7 @@ export interface FileRoutesById {
   '/validar/$token': typeof ValidarTokenRoute
   '/solicitar-atestado/': typeof SolicitarAtestadoIndexRoute
   '/c/$slug': typeof CSlugRoute
+  '/api/webhooks/pagamento': typeof ApiWebhooksPagamentoRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -91,6 +100,7 @@ export interface FileRouteTypes {
     | '/validar/$token'
     | '/solicitar-atestado/'
     | '/c/$slug'
+    | '/api/webhooks/pagamento'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -100,6 +110,7 @@ export interface FileRouteTypes {
     | '/validar/$token'
     | '/solicitar-atestado'
     | '/c/$slug'
+    | '/api/webhooks/pagamento'
   id:
     | '__root__'
     | '/'
@@ -109,6 +120,7 @@ export interface FileRouteTypes {
     | '/validar/$token'
     | '/solicitar-atestado/'
     | '/c/$slug'
+    | '/api/webhooks/pagamento'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -119,6 +131,7 @@ export interface RootRouteChildren {
   ValidarTokenRoute: typeof ValidarTokenRoute
   SolicitarAtestadoIndexRoute: typeof SolicitarAtestadoIndexRoute
   CSlugRoute: typeof CSlugRoute
+  ApiWebhooksPagamentoRoute: typeof ApiWebhooksPagamentoRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -172,6 +185,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/webhooks/pagamento': {
+      id: '/api/webhooks/pagamento'
+      path: '/api/webhooks/pagamento'
+      fullPath: '/api/webhooks/pagamento'
+      preLoaderRoute: typeof ApiWebhooksPagamentoRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -183,6 +203,7 @@ const rootRouteChildren: RootRouteChildren = {
   ValidarTokenRoute: ValidarTokenRoute,
   SolicitarAtestadoIndexRoute: SolicitarAtestadoIndexRoute,
   CSlugRoute: CSlugRoute,
+  ApiWebhooksPagamentoRoute: ApiWebhooksPagamentoRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

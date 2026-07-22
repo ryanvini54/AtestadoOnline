@@ -39,6 +39,9 @@ import {
   montarMensagemWhatsAppComprovante,
   PIX_PAGAMENTO,
 } from "@/lib/pagamento-pix";
+import { criarPagamentoPix, consultarPagamentoPix } from "@/lib/pagamento.functions";
+import { carregarUtms, capturarUtmsDaUrl } from "@/lib/utm";
+import { trackMetaEvent } from "@/lib/tracking-pixels";
 import { calcularTotalPedido, formatarPreco, labelDias, ORDER_BUMP_PACOTE3, ORDER_BUMP_QR, PLANOS_DIAS, precoPorDias } from "@/lib/precos-atestado";
 import { pdfDataUrlToPreviewImage } from "@/lib/pdf-preview-image";
 import {
@@ -144,8 +147,14 @@ function Page() {
   const [cpfMensagem, setCpfMensagem] = useState("");
   const [camposAuto, setCamposAuto] = useState({ nome: false, nascimento: false });
   const [pixCopiado, setPixCopiado] = useState(false);
+  const [pixLoading, setPixLoading] = useState(false);
+  const [pixOrderId, setPixOrderId] = useState<string | null>(null);
+  const [pixEmv, setPixEmv] = useState<string | null>(null);
+  const [pixQrImage, setPixQrImage] = useState<string | null>(null);
+  const [pixStatus, setPixStatus] = useState<"idle" | "pending" | "paid">("idle");
   const ultimoCpfConsultado = useRef("");
   const bootstrapFeito = useRef(false);
+  const pixPaidFired = useRef(false);
   useEffect(() => {
     void adminRegistrarAcesso({
       data: { path: `/solicitar-atestado/${step}`, step: String(step) },
@@ -562,14 +571,116 @@ function Page() {
   }
 
   async function copiarChavePix() {
+    const texto = pixEmv || "";
+    if (!texto) {
+      setErro("Gere o Pix antes de copiar o código.");
+      return;
+    }
     try {
-      await navigator.clipboard.writeText(PIX_PAGAMENTO.chave);
+      await navigator.clipboard.writeText(texto);
       setPixCopiado(true);
       setTimeout(() => setPixCopiado(false), 2500);
     } catch {
-      setErro("Não foi possível copiar a chave Pix. Copie manualmente.");
+      setErro("Não foi possível copiar o código Pix. Copie manualmente.");
     }
   }
+
+  async function gerarPix() {
+    setErro(null);
+    if (!form.aceitaCienteMedico) {
+      setErro("Confirme a ciência do atendimento médico para continuar.");
+      return;
+    }
+    if (!form.nome.trim() || !form.email.trim() || !form.cpf.replace(/\D/g, "") || !form.telefone.replace(/\D/g, "")) {
+      setErro("Preencha nome, e-mail, CPF e telefone antes de pagar.");
+      return;
+    }
+    setPixLoading(true);
+    try {
+      capturarUtmsDaUrl();
+      const tracking = carregarUtms();
+      const r = await criarPagamentoPix({
+        data: {
+          nome: form.nome.trim(),
+          email: form.email.trim(),
+          telefone: form.telefone,
+          cpf: form.cpf,
+          diasAfastamento: form.diasAfastamento || 1,
+          orderBumpQr: form.orderBumpQr,
+          orderBumpPacote3: form.orderBumpPacote3,
+          hospitalId: form.hospitalId || undefined,
+          tracking,
+        },
+      });
+      if (!r.success) {
+        setErro(r.message);
+        return;
+      }
+      setPixOrderId(r.orderId);
+      setPixEmv(r.emv);
+      setPixQrImage(r.qrImage || null);
+      setPixStatus("pending");
+      pixPaidFired.current = false;
+      trackMetaEvent("InitiateCheckout", {
+        value: r.amount,
+        currency: "BRL",
+        content_name: "Atestado Médico",
+      });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Não foi possível gerar o Pix.";
+      setErro(
+        /cyberhub|usecyberhub|utmify|gateway/i.test(msg)
+          ? "Não foi possível gerar o pagamento. Tente novamente."
+          : msg,
+      );
+    } finally {
+      setPixLoading(false);
+    }
+  }
+
+  // Poll status do Pix
+  useEffect(() => {
+    if (step !== 9 && step !== 10) return;
+    if (!pixOrderId || pixStatus === "paid") return;
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const r = await consultarPagamentoPix({ data: { orderId: pixOrderId } });
+        if (cancelled || !r.success) return;
+        if (r.status === "paid") {
+          setPixStatus("paid");
+          if (!pixPaidFired.current) {
+            pixPaidFired.current = true;
+            trackMetaEvent("Purchase", {
+              value: r.amount,
+              currency: "BRL",
+              content_name: "Atestado Médico",
+            });
+          }
+          if (step === 9) goToStep(10);
+        }
+      } catch {
+        /* silencioso */
+      }
+    };
+    void tick();
+    const id = window.setInterval(() => void tick(), 3500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [pixOrderId, pixStatus, step]);
+
+  // Reset Pix se mudar bumps/valor depois de gerar
+  useEffect(() => {
+    if (pixStatus === "idle") return;
+    setPixOrderId(null);
+    setPixEmv(null);
+    setPixQrImage(null);
+    setPixStatus("idle");
+    pixPaidFired.current = false;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- só quando muda o total
+  }, [form.orderBumpQr, form.orderBumpPacote3, form.diasAfastamento]);
 
   function abrirWhatsAppComprovante() {
     const mensagem = montarMensagemWhatsAppComprovante({
@@ -1126,65 +1237,7 @@ function Page() {
             </div>
 
             <div className="pagamento-checkout funnel-animate-block" style={staggerDelay(2, 0.08)}>
-              <div className="pagamento-forma">
-                <h4 className="pagamento-forma-titulo">Pague via Pix</h4>
-                <p className="pagamento-pix-instrucao">
-                  Transfira <strong>{formatarPreco(totalPedido)}</strong> usando os dados abaixo.
-                  Depois envie o comprovante no WhatsApp para confirmarmos e liberarmos o PDF final sem marca d&apos;água.
-                </p>
-
-                <div className="pagamento-pix-box">
-                  <div className="pagamento-pix-valor">
-                    <span>Valor a pagar</span>
-                    <strong>{formatarPreco(totalPedido)}</strong>
-                  </div>
-
-                  <div className="pagamento-pix-campo">
-                    <span className="pagamento-pix-campo-label">Chave Pix (aleatória)</span>
-                    <div className="pagamento-pix-chave-row">
-                      <code className="pagamento-pix-chave">{PIX_PAGAMENTO.chave}</code>
-                      <button type="button" className="pagamento-pix-copiar" onClick={copiarChavePix}>
-                        <Copy size={14} />
-                        {pixCopiado ? "Copiado!" : "Copiar"}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="pagamento-pix-dados">
-                    <div>
-                      <span>Nome</span>
-                      <strong>{PIX_PAGAMENTO.nome}</strong>
-                    </div>
-                    <div>
-                      <span>Banco</span>
-                      <strong>{PIX_PAGAMENTO.banco}</strong>
-                    </div>
-                  </div>
-                </div>
-
-                <a
-                  className="pagamento-whatsapp-btn"
-                  href={linkWhatsAppComprovante(
-                    montarMensagemWhatsAppComprovante({
-                      nome: form.nome.trim() || "Cliente",
-                      valor: formatarPreco(totalPedido),
-                      doenca: form.doenca || "-",
-                      dias: labelDias(form.diasAfastamento || 1),
-                    }),
-                  )}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <MessageCircle size={18} />
-                  Enviar comprovante no WhatsApp
-                </a>
-                <p className="pagamento-whatsapp-hint">
-                  WhatsApp: {PIX_PAGAMENTO.whatsappDisplay} - após o Pix, envie o comprovante para confirmarmos e
-                  enviarmos o atestado em PDF.
-                </p>
-              </div>
-
-              <div className="pagamento-consentimentos">
+              <div className="pagamento-consentimentos" style={{ marginBottom: "1rem" }}>
                 <button
                   type="button"
                   role="checkbox"
@@ -1202,6 +1255,84 @@ function Page() {
                 </button>
               </div>
 
+              <div className="pagamento-forma">
+                <h4 className="pagamento-forma-titulo">Pague via Pix</h4>
+                <p className="pagamento-pix-instrucao">
+                  Transfira <strong>{formatarPreco(totalPedido)}</strong> pelo Pix. A confirmação é automática —
+                  assim que o pagamento cair, liberamos o PDF final sem marca d&apos;água.
+                </p>
+
+                {!pixEmv ? (
+                  <button
+                    type="button"
+                    className="btn-proximo"
+                    style={{ width: "100%", marginBottom: "1rem" }}
+                    disabled={pixLoading || !form.aceitaCienteMedico}
+                    onClick={() => void gerarPix()}
+                  >
+                    {pixLoading ? "Gerando Pix…" : `Gerar Pix de ${formatarPreco(totalPedido)}`}
+                  </button>
+                ) : (
+                  <div className="pagamento-pix-box">
+                    <div className="pagamento-pix-valor">
+                      <span>Valor a pagar</span>
+                      <strong>{formatarPreco(totalPedido)}</strong>
+                    </div>
+
+                    {pixQrImage ? (
+                      <div style={{ textAlign: "center", margin: "0.75rem 0" }}>
+                        <img
+                          src={
+                            pixQrImage.startsWith("data:") || pixQrImage.startsWith("http")
+                              ? pixQrImage
+                              : `data:image/png;base64,${pixQrImage}`
+                          }
+                          alt="QR Code Pix"
+                          style={{ width: 200, height: 200, margin: "0 auto" }}
+                        />
+                      </div>
+                    ) : null}
+
+                    <div className="pagamento-pix-campo">
+                      <span className="pagamento-pix-campo-label">Pix Copia e Cola</span>
+                      <div className="pagamento-pix-chave-row">
+                        <code className="pagamento-pix-chave">{pixEmv}</code>
+                        <button type="button" className="pagamento-pix-copiar" onClick={() => void copiarChavePix()}>
+                          <Copy size={14} />
+                          {pixCopiado ? "Copiado!" : "Copiar"}
+                        </button>
+                      </div>
+                    </div>
+
+                    <p className="pagamento-whatsapp-hint" style={{ marginTop: "0.75rem" }}>
+                      {pixStatus === "paid"
+                        ? "Pagamento confirmado! Gerando liberação…"
+                        : "Aguardando pagamento… esta página atualiza sozinha."}
+                    </p>
+                  </div>
+                )}
+
+                <a
+                  className="pagamento-whatsapp-btn"
+                  href={linkWhatsAppComprovante(
+                    montarMensagemWhatsAppComprovante({
+                      nome: form.nome.trim() || "Cliente",
+                      valor: formatarPreco(totalPedido),
+                      doenca: form.doenca || "-",
+                      dias: labelDias(form.diasAfastamento || 1),
+                    }),
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <MessageCircle size={18} />
+                  Precisa de ajuda? WhatsApp
+                </a>
+                <p className="pagamento-whatsapp-hint">
+                  WhatsApp: {PIX_PAGAMENTO.whatsappDisplay}
+                </p>
+              </div>
+
               <div className="step-actions pagamento-acoes">
                 <button type="button" className="btn-voltar" onClick={voltar}>
                   Voltar
@@ -1209,20 +1340,20 @@ function Page() {
                 <button
                   type="button"
                   className="btn-proximo"
-                  disabled={!podeAvancar()}
+                  disabled={!form.aceitaCienteMedico || (!pixEmv && !pixLoading)}
                   onClick={() => {
-                    abrirWhatsAppComprovante();
-                    goToStep(10);
+                    if (!pixEmv) void gerarPix();
+                    else if (pixStatus === "paid") goToStep(10);
+                    else setErro("Aguardando a confirmação do Pix…");
                   }}
                 >
-                  Já paguei — enviar comprovante
+                  {pixStatus === "paid" ? "Continuar" : pixEmv ? "Aguardando Pix…" : "Gerar Pix"}
                 </button>
               </div>
 
               <p className="pagamento-legal">
-                Faça o Pix de {formatarPreco(totalPedido)} para {PIX_PAGAMENTO.nome} ({PIX_PAGAMENTO.banco}) e envie o
-                comprovante pelo WhatsApp {PIX_PAGAMENTO.whatsappDisplay}. Após a confirmação, enviaremos o PDF final do
-                atestado sem marca d&apos;água.
+                Após a confirmação automática do Pix de {formatarPreco(totalPedido)}, enviaremos o PDF final do atestado
+                sem marca d&apos;água para o e-mail informado.
               </p>
             </div>
           </div>
@@ -1234,39 +1365,41 @@ function Page() {
               <div className="confirmacao-icon">
                 <CheckCircle2 size={32} />
               </div>
-              <h2>Quase lá!</h2>
+              <h2>{pixStatus === "paid" ? "Pagamento confirmado!" : "Quase lá!"}</h2>
               <p>
-                Assim que confirmarmos o Pix de <strong>{formatarPreco(totalPedido)}</strong>, enviaremos o PDF final
-                do atestado (sem marca d&apos;água) para <strong>{form.email}</strong>.
+                {pixStatus === "paid" ? (
+                  <>
+                    Recebemos o Pix de <strong>{formatarPreco(totalPedido)}</strong>. Em breve o PDF final do atestado
+                    (sem marca d&apos;água) chega em <strong>{form.email}</strong>.
+                  </>
+                ) : (
+                  <>
+                    Assim que confirmarmos o Pix de <strong>{formatarPreco(totalPedido)}</strong>, enviaremos o PDF final
+                    do atestado (sem marca d&apos;água) para <strong>{form.email}</strong>.
+                  </>
+                )}
               </p>
             </div>
 
-            <div className="pagamento-pix-box" style={{ marginTop: "1rem" }}>
-              <div className="pagamento-pix-valor">
-                <span>Valor do Pix</span>
-                <strong>{formatarPreco(totalPedido)}</strong>
-              </div>
-              <div className="pagamento-pix-campo">
-                <span className="pagamento-pix-campo-label">Chave Pix</span>
-                <div className="pagamento-pix-chave-row">
-                  <code className="pagamento-pix-chave">{PIX_PAGAMENTO.chave}</code>
-                  <button type="button" className="pagamento-pix-copiar" onClick={copiarChavePix}>
-                    <Copy size={14} />
-                    {pixCopiado ? "Copiado!" : "Copiar"}
-                  </button>
+            {pixEmv && pixStatus !== "paid" ? (
+              <div className="pagamento-pix-box" style={{ marginTop: "1rem" }}>
+                <div className="pagamento-pix-valor">
+                  <span>Valor do Pix</span>
+                  <strong>{formatarPreco(totalPedido)}</strong>
                 </div>
-              </div>
-              <div className="pagamento-pix-dados">
-                <div>
-                  <span>Nome</span>
-                  <strong>{PIX_PAGAMENTO.nome}</strong>
+                <div className="pagamento-pix-campo">
+                  <span className="pagamento-pix-campo-label">Pix Copia e Cola</span>
+                  <div className="pagamento-pix-chave-row">
+                    <code className="pagamento-pix-chave">{pixEmv}</code>
+                    <button type="button" className="pagamento-pix-copiar" onClick={() => void copiarChavePix()}>
+                      <Copy size={14} />
+                      {pixCopiado ? "Copiado!" : "Copiar"}
+                    </button>
+                  </div>
                 </div>
-                <div>
-                  <span>Banco</span>
-                  <strong>{PIX_PAGAMENTO.banco}</strong>
-                </div>
+                <p className="pagamento-whatsapp-hint">Aguardando confirmação automática do pagamento…</p>
               </div>
-            </div>
+            ) : null}
 
             <a
               className="pagamento-whatsapp-btn"
@@ -1283,7 +1416,7 @@ function Page() {
               rel="noopener noreferrer"
             >
               <MessageCircle size={18} />
-              Enviar comprovante no WhatsApp
+              Falar no WhatsApp
             </a>
             <p className="pagamento-whatsapp-hint">
               WhatsApp: {PIX_PAGAMENTO.whatsappDisplay}

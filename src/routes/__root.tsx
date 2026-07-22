@@ -15,6 +15,7 @@ import "@fontsource/plus-jakarta-sans/500.css";
 import "@fontsource/plus-jakarta-sans/600.css";
 import "@fontsource/plus-jakarta-sans/700.css";
 import { reportLovableError } from "../lib/lovable-error-reporting";
+import { TrackingPixels } from "../lib/tracking-pixels";
 
 function NotFoundComponent() {
   return (
@@ -130,6 +131,7 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   return (
     <QueryClientProvider client={queryClient}>
+      <TrackingPixels />
       <Outlet />
     </QueryClientProvider>
   );

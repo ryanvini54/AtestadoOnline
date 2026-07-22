@@ -326,6 +326,23 @@ export async function atualizarSolicitacao(
   return store.solicitacoes[idx];
 }
 
+/** Marca como pago a solicitação mais recente (preview) com o CPF informado. */
+export async function marcarPagoPorCpf(cpfRaw: string): Promise<SolicitacaoAdmin | null> {
+  const cpf = cpfRaw.replace(/\D/g, "");
+  if (cpf.length !== 11) return null;
+  const store = await hydrate();
+  const candidatas = store.solicitacoes
+    .filter((s) => s.cpf.replace(/\D/g, "") === cpf)
+    .sort((a, b) => (a.criadoEm < b.criadoEm ? 1 : -1));
+  const alvo =
+    candidatas.find((s) => s.status === "preview") ||
+    candidatas.find((s) => s.status !== "entregue") ||
+    candidatas[0];
+  if (!alvo) return null;
+  if (alvo.status === "pago" || alvo.status === "entregue") return alvo;
+  return atualizarSolicitacao(alvo.id, { status: "pago" });
+}
+
 /**
  * Acesso dinâmico evita que o bundler substitua process.env.FOO por
  * `undefined` no build — o que fazia a sessão ser assinada com um

@@ -1,0 +1,277 @@
+import { createServerFn } from "@tanstack/react-start";
+import { randomBytes } from "node:crypto";
+import { z } from "zod";
+import { criarTransacaoPix, buscarTransacao } from "./payment-gateway.ts";
+import {
+  atualizarPagamento,
+  buscarPagamentoPorOrder,
+  salvarPagamento,
+  type PagamentoRegistro,
+} from "./pagamento-store.ts";
+import { enviarPedidoUtmify, toUtmifyUtc } from "./utmify.ts";
+import { calcularTotalPedido, ORDER_BUMP_PACOTE3, ORDER_BUMP_QR, precoPorDias } from "./precos-atestado.ts";
+import type { TrackingUtms } from "./utm.ts";
+
+const trackingSchema = z.object({
+  src: z.string().nullable().optional(),
+  sck: z.string().nullable().optional(),
+  utm_source: z.string().nullable().optional(),
+  utm_campaign: z.string().nullable().optional(),
+  utm_medium: z.string().nullable().optional(),
+  utm_content: z.string().nullable().optional(),
+  utm_term: z.string().nullable().optional(),
+});
+
+function normTracking(t?: z.infer<typeof trackingSchema> | null): TrackingUtms {
+  return {
+    src: t?.src ?? null,
+    sck: t?.sck ?? null,
+    utm_source: t?.utm_source ?? null,
+    utm_campaign: t?.utm_campaign ?? null,
+    utm_medium: t?.utm_medium ?? null,
+    utm_content: t?.utm_content ?? null,
+    utm_term: t?.utm_term ?? null,
+  };
+}
+
+function newOrderId() {
+  return `ord_${randomBytes(12).toString("hex")}`;
+}
+
+function buildProducts(input: {
+  diasAfastamento: number;
+  orderBumpQr: boolean;
+  orderBumpPacote3: boolean;
+}) {
+  const dias = Math.max(1, input.diasAfastamento || 1);
+  const base = Math.round(precoPorDias(dias) * 100);
+  const products: PagamentoRegistro["products"] = [
+    {
+      id: `atestado-${dias}d`,
+      name: "Atestado Médico",
+      quantity: 1,
+      priceInCents: base,
+    },
+  ];
+  if (input.orderBumpQr) {
+    products.push({
+      id: "bump-qr",
+      name: "Verificação Digital QR",
+      quantity: 1,
+      priceInCents: Math.round(ORDER_BUMP_QR.preco * 100),
+    });
+  }
+  if (input.orderBumpPacote3) {
+    products.push({
+      id: "bump-pacote3",
+      name: "Pacote 3 Atestados",
+      quantity: 1,
+      priceInCents: Math.round(ORDER_BUMP_PACOTE3.preco * 100),
+    });
+  }
+  return products;
+}
+
+function clientSafeError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : "Não foi possível gerar o pagamento.";
+  if (/cyberhub|usecyberhub|utmify|gateway|api\.use|X-API-Key|sk_live|payment-gateway/i.test(msg)) {
+    return "Não foi possível gerar o pagamento. Tente novamente em instantes.";
+  }
+  return msg;
+}
+
+export const criarPagamentoPix = createServerFn({ method: "POST" })
+  .inputValidator((d: unknown) =>
+    z
+      .object({
+        nome: z.string().min(2),
+        email: z.string().email(),
+        telefone: z.string().min(8),
+        cpf: z.string().min(11),
+        diasAfastamento: z.number().int().min(1).max(365),
+        orderBumpQr: z.boolean(),
+        orderBumpPacote3: z.boolean(),
+        hospitalId: z.string().optional(),
+        tracking: trackingSchema.optional(),
+        ip: z.string().optional(),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }) => {
+    try {
+      const total = calcularTotalPedido(data.diasAfastamento, {
+        orderBumpQr: data.orderBumpQr,
+        orderBumpPacote3: data.orderBumpPacote3,
+      });
+      const amount = Math.round(total * 100) / 100;
+      const amountCents = Math.round(amount * 100);
+      const products = buildProducts(data);
+      const tracking = normTracking(data.tracking);
+      const orderId = newOrderId();
+
+      const pix = await criarTransacaoPix({
+        amount,
+        customerName: data.nome,
+        customerEmail: data.email,
+        customerDocument: data.cpf,
+        customerPhone: data.telefone,
+        metadata: {
+          order_id: orderId,
+          // UTMs no metadata para voltarem no webhook
+          utm_source: tracking.utm_source,
+          utm_campaign: tracking.utm_campaign,
+          utm_medium: tracking.utm_medium,
+          utm_content: tracking.utm_content,
+          utm_term: tracking.utm_term,
+          src: tracking.src,
+          sck: tracking.sck,
+          dias: data.diasAfastamento,
+        },
+      });
+
+      const createdAtUtc = toUtmifyUtc(pix.createdAt);
+      const feeCents = Math.round((pix.feeAmount || 0) * 100);
+      const netCents = Math.round((pix.netAmount || amount) * 100);
+
+      const reg: PagamentoRegistro = {
+        orderId,
+        transactionId: pix.id,
+        externalId: pix.externalId,
+        referenceCode: pix.referenceCode,
+        status: "pending",
+        amount,
+        amountCents,
+        feeAmount: pix.feeAmount || 0,
+        netAmount: pix.netAmount || amount,
+        emv: pix.emv,
+        qrImage: pix.qrImage,
+        createdAt: pix.createdAt,
+        createdAtUtc,
+        customer: {
+          name: data.nome.trim(),
+          email: data.email.trim().toLowerCase(),
+          phone: data.telefone.replace(/\D/g, ""),
+          document: data.cpf.replace(/\D/g, ""),
+          ip: data.ip,
+        },
+        tracking,
+        products,
+        diasAfastamento: data.diasAfastamento,
+        hospitalId: data.hospitalId,
+      };
+
+      await salvarPagamento(reg);
+
+      // Utmify: Pix gerado
+      await enviarPedidoUtmify({
+        orderId,
+        status: "waiting_payment",
+        createdAtUtc,
+        approvedDateUtc: null,
+        customer: {
+          name: reg.customer.name,
+          email: reg.customer.email,
+          phone: reg.customer.phone,
+          document: reg.customer.document,
+          ip: reg.customer.ip,
+        },
+        products,
+        tracking,
+        totalPriceInCents: amountCents,
+        gatewayFeeInCents: feeCents,
+        userCommissionInCents: netCents > 0 ? netCents : amountCents - feeCents,
+      });
+
+      return {
+        success: true as const,
+        orderId,
+        transactionId: pix.id,
+        amount,
+        emv: pix.emv,
+        qrImage: pix.qrImage,
+        status: "pending" as const,
+      };
+    } catch (err) {
+      console.error("[criarPagamentoPix]", err);
+      return { success: false as const, message: clientSafeError(err) };
+    }
+  });
+
+export const consultarPagamentoPix = createServerFn({ method: "POST" })
+  .inputValidator((d: unknown) => z.object({ orderId: z.string().min(1) }).parse(d))
+  .handler(async ({ data }) => {
+    try {
+      const reg = await buscarPagamentoPorOrder(data.orderId);
+      if (!reg) {
+        return { success: false as const, message: "Pedido não encontrado." };
+      }
+
+      if (reg.status === "paid") {
+        return {
+          success: true as const,
+          status: "paid" as const,
+          orderId: reg.orderId,
+          amount: reg.amount,
+          emv: reg.emv,
+          qrImage: reg.qrImage,
+        };
+      }
+
+      // Poll no provedor (sem expor nome)
+      try {
+        const remote = await buscarTransacao(reg.transactionId);
+        const st = remote.status.toUpperCase();
+        if (st === "APPROVED" || st === "PAID" || st === "COMPLETED") {
+          const paidAt = remote.paidAt || new Date().toISOString();
+          const fee = remote.feeAmount ?? reg.feeAmount;
+          const net = remote.netAmount ?? reg.netAmount;
+          await atualizarPagamento(reg.orderId, {
+            status: "paid",
+            paidAt,
+            paidAtUtc: toUtmifyUtc(paidAt),
+            feeAmount: fee,
+            netAmount: net,
+          });
+          await enviarPedidoUtmify({
+            orderId: reg.orderId,
+            status: "paid",
+            createdAtUtc: reg.createdAtUtc,
+            approvedDateUtc: toUtmifyUtc(paidAt),
+            customer: {
+              name: reg.customer.name,
+              email: reg.customer.email,
+              phone: reg.customer.phone,
+              document: reg.customer.document,
+              ip: reg.customer.ip,
+            },
+            products: reg.products,
+            tracking: reg.tracking,
+            totalPriceInCents: reg.amountCents,
+            gatewayFeeInCents: Math.round(fee * 100),
+            userCommissionInCents: Math.round(net * 100),
+          });
+          return {
+            success: true as const,
+            status: "paid" as const,
+            orderId: reg.orderId,
+            amount: reg.amount,
+            emv: reg.emv,
+            qrImage: reg.qrImage,
+          };
+        }
+      } catch (err) {
+        console.error("[consultarPagamentoPix] poll", err);
+      }
+
+      return {
+        success: true as const,
+        status: reg.status,
+        orderId: reg.orderId,
+        amount: reg.amount,
+        emv: reg.emv,
+        qrImage: reg.qrImage,
+      };
+    } catch (err) {
+      return { success: false as const, message: clientSafeError(err) };
+    }
+  });
