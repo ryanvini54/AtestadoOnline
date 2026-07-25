@@ -9,18 +9,19 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
-import { Route as MfcgzQhVNZkBWLLRouteImport } from './routes/MfcgzQhVNZkBWLL'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as SolicitarAtestadoIndexRouteImport } from './routes/solicitar-atestado.index'
-import { Route as ValidarTokenRouteImport } from './routes/validar.$token'
-import { Route as SolicitarAtestadoStepRouteImport } from './routes/solicitar-atestado.$step'
+import { Route as MfcgzQhVNZkBWLLRouteImport } from './routes/MfcgzQhVNZkBWLL'
+import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as CSlugRouteImport } from './routes/c.$slug'
+import { Route as SolicitarAtestadoIndexRouteImport } from './routes/solicitar-atestado.index'
+import { Route as SolicitarAtestadoStepRouteImport } from './routes/solicitar-atestado.$step'
+import { Route as ValidarTokenRouteImport } from './routes/validar.$token'
+import { Route as MfcgzQhVNZkBWLLPdfIdRouteImport } from './routes/MfcgzQhVNZkBWLL.pdf.$id'
 import { Route as ApiWebhooksPagamentoRouteImport } from './routes/api.webhooks.pagamento'
 
-const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
-  id: '/sitemap.xml',
-  path: '/sitemap.xml',
+const IndexRoute = IndexRouteImport.update({
+  id: '/',
+  path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MfcgzQhVNZkBWLLRoute = MfcgzQhVNZkBWLLRouteImport.update({
@@ -28,9 +29,14 @@ const MfcgzQhVNZkBWLLRoute = MfcgzQhVNZkBWLLRouteImport.update({
   path: '/MfcgzQhVNZkBWLL',
   getParentRoute: () => rootRouteImport,
 } as any)
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
+const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
+  id: '/sitemap.xml',
+  path: '/sitemap.xml',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CSlugRoute = CSlugRouteImport.update({
+  id: '/c/$slug',
+  path: '/c/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SolicitarAtestadoIndexRoute = SolicitarAtestadoIndexRouteImport.update({
@@ -38,20 +44,20 @@ const SolicitarAtestadoIndexRoute = SolicitarAtestadoIndexRouteImport.update({
   path: '/solicitar-atestado/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ValidarTokenRoute = ValidarTokenRouteImport.update({
-  id: '/validar/$token',
-  path: '/validar/$token',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const SolicitarAtestadoStepRoute = SolicitarAtestadoStepRouteImport.update({
   id: '/solicitar-atestado/$step',
   path: '/solicitar-atestado/$step',
   getParentRoute: () => rootRouteImport,
 } as any)
-const CSlugRoute = CSlugRouteImport.update({
-  id: '/c/$slug',
-  path: '/c/$slug',
+const ValidarTokenRoute = ValidarTokenRouteImport.update({
+  id: '/validar/$token',
+  path: '/validar/$token',
   getParentRoute: () => rootRouteImport,
+} as any)
+const MfcgzQhVNZkBWLLPdfIdRoute = MfcgzQhVNZkBWLLPdfIdRouteImport.update({
+  id: '/pdf/$id',
+  path: '/pdf/$id',
+  getParentRoute: () => MfcgzQhVNZkBWLLRoute,
 } as any)
 const ApiWebhooksPagamentoRoute = ApiWebhooksPagamentoRouteImport.update({
   id: '/api/webhooks/pagamento',
@@ -61,33 +67,36 @@ const ApiWebhooksPagamentoRoute = ApiWebhooksPagamentoRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/MfcgzQhVNZkBWLL': typeof MfcgzQhVNZkBWLLRoute
+  '/MfcgzQhVNZkBWLL': typeof MfcgzQhVNZkBWLLRouteWithChildren
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/c/$slug': typeof CSlugRoute
   '/solicitar-atestado/$step': typeof SolicitarAtestadoStepRoute
   '/validar/$token': typeof ValidarTokenRoute
   '/solicitar-atestado/': typeof SolicitarAtestadoIndexRoute
-  '/c/$slug': typeof CSlugRoute
+  '/MfcgzQhVNZkBWLL/pdf/$id': typeof MfcgzQhVNZkBWLLPdfIdRoute
   '/api/webhooks/pagamento': typeof ApiWebhooksPagamentoRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/MfcgzQhVNZkBWLL': typeof MfcgzQhVNZkBWLLRoute
+  '/MfcgzQhVNZkBWLL': typeof MfcgzQhVNZkBWLLRouteWithChildren
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/c/$slug': typeof CSlugRoute
   '/solicitar-atestado/$step': typeof SolicitarAtestadoStepRoute
   '/validar/$token': typeof ValidarTokenRoute
   '/solicitar-atestado': typeof SolicitarAtestadoIndexRoute
-  '/c/$slug': typeof CSlugRoute
+  '/MfcgzQhVNZkBWLL/pdf/$id': typeof MfcgzQhVNZkBWLLPdfIdRoute
   '/api/webhooks/pagamento': typeof ApiWebhooksPagamentoRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/MfcgzQhVNZkBWLL': typeof MfcgzQhVNZkBWLLRoute
+  '/MfcgzQhVNZkBWLL': typeof MfcgzQhVNZkBWLLRouteWithChildren
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/c/$slug': typeof CSlugRoute
   '/solicitar-atestado/$step': typeof SolicitarAtestadoStepRoute
   '/validar/$token': typeof ValidarTokenRoute
   '/solicitar-atestado/': typeof SolicitarAtestadoIndexRoute
-  '/c/$slug': typeof CSlugRoute
+  '/MfcgzQhVNZkBWLL/pdf/$id': typeof MfcgzQhVNZkBWLLPdfIdRoute
   '/api/webhooks/pagamento': typeof ApiWebhooksPagamentoRoute
 }
 export interface FileRouteTypes {
@@ -96,51 +105,54 @@ export interface FileRouteTypes {
     | '/'
     | '/MfcgzQhVNZkBWLL'
     | '/sitemap.xml'
+    | '/c/$slug'
     | '/solicitar-atestado/$step'
     | '/validar/$token'
     | '/solicitar-atestado/'
-    | '/c/$slug'
+    | '/MfcgzQhVNZkBWLL/pdf/$id'
     | '/api/webhooks/pagamento'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/MfcgzQhVNZkBWLL'
     | '/sitemap.xml'
+    | '/c/$slug'
     | '/solicitar-atestado/$step'
     | '/validar/$token'
     | '/solicitar-atestado'
-    | '/c/$slug'
+    | '/MfcgzQhVNZkBWLL/pdf/$id'
     | '/api/webhooks/pagamento'
   id:
     | '__root__'
     | '/'
     | '/MfcgzQhVNZkBWLL'
     | '/sitemap.xml'
+    | '/c/$slug'
     | '/solicitar-atestado/$step'
     | '/validar/$token'
     | '/solicitar-atestado/'
-    | '/c/$slug'
+    | '/MfcgzQhVNZkBWLL/pdf/$id'
     | '/api/webhooks/pagamento'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  MfcgzQhVNZkBWLLRoute: typeof MfcgzQhVNZkBWLLRoute
+  MfcgzQhVNZkBWLLRoute: typeof MfcgzQhVNZkBWLLRouteWithChildren
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
+  CSlugRoute: typeof CSlugRoute
   SolicitarAtestadoStepRoute: typeof SolicitarAtestadoStepRoute
   ValidarTokenRoute: typeof ValidarTokenRoute
   SolicitarAtestadoIndexRoute: typeof SolicitarAtestadoIndexRoute
-  CSlugRoute: typeof CSlugRoute
   ApiWebhooksPagamentoRoute: typeof ApiWebhooksPagamentoRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/sitemap.xml': {
-      id: '/sitemap.xml'
-      path: '/sitemap.xml'
-      fullPath: '/sitemap.xml'
-      preLoaderRoute: typeof SitemapDotxmlRouteImport
+    '/': {
+      id: '/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/MfcgzQhVNZkBWLL': {
@@ -150,11 +162,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MfcgzQhVNZkBWLLRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/': {
-      id: '/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
+    '/sitemap.xml': {
+      id: '/sitemap.xml'
+      path: '/sitemap.xml'
+      fullPath: '/sitemap.xml'
+      preLoaderRoute: typeof SitemapDotxmlRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/c/$slug': {
+      id: '/c/$slug'
+      path: '/c/$slug'
+      fullPath: '/c/$slug'
+      preLoaderRoute: typeof CSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/solicitar-atestado/': {
@@ -164,13 +183,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SolicitarAtestadoIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/validar/$token': {
-      id: '/validar/$token'
-      path: '/validar/$token'
-      fullPath: '/validar/$token'
-      preLoaderRoute: typeof ValidarTokenRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/solicitar-atestado/$step': {
       id: '/solicitar-atestado/$step'
       path: '/solicitar-atestado/$step'
@@ -178,12 +190,19 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SolicitarAtestadoStepRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/c/$slug': {
-      id: '/c/$slug'
-      path: '/c/$slug'
-      fullPath: '/c/$slug'
-      preLoaderRoute: typeof CSlugRouteImport
+    '/validar/$token': {
+      id: '/validar/$token'
+      path: '/validar/$token'
+      fullPath: '/validar/$token'
+      preLoaderRoute: typeof ValidarTokenRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/MfcgzQhVNZkBWLL/pdf/$id': {
+      id: '/MfcgzQhVNZkBWLL/pdf/$id'
+      path: '/pdf/$id'
+      fullPath: '/MfcgzQhVNZkBWLL/pdf/$id'
+      preLoaderRoute: typeof MfcgzQhVNZkBWLLPdfIdRouteImport
+      parentRoute: typeof MfcgzQhVNZkBWLLRoute
     }
     '/api/webhooks/pagamento': {
       id: '/api/webhooks/pagamento'
@@ -195,26 +214,28 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface MfcgzQhVNZkBWLLRouteChildren {
+  MfcgzQhVNZkBWLLPdfIdRoute: typeof MfcgzQhVNZkBWLLPdfIdRoute
+}
+
+const MfcgzQhVNZkBWLLRouteChildren: MfcgzQhVNZkBWLLRouteChildren = {
+  MfcgzQhVNZkBWLLPdfIdRoute: MfcgzQhVNZkBWLLPdfIdRoute,
+}
+
+const MfcgzQhVNZkBWLLRouteWithChildren = MfcgzQhVNZkBWLLRoute._addFileChildren(
+  MfcgzQhVNZkBWLLRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  MfcgzQhVNZkBWLLRoute: MfcgzQhVNZkBWLLRoute,
+  MfcgzQhVNZkBWLLRoute: MfcgzQhVNZkBWLLRouteWithChildren,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
+  CSlugRoute: CSlugRoute,
   SolicitarAtestadoStepRoute: SolicitarAtestadoStepRoute,
   ValidarTokenRoute: ValidarTokenRoute,
   SolicitarAtestadoIndexRoute: SolicitarAtestadoIndexRoute,
-  CSlugRoute: CSlugRoute,
   ApiWebhooksPagamentoRoute: ApiWebhooksPagamentoRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}

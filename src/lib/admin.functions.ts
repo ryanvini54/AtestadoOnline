@@ -216,7 +216,14 @@ export const adminDashboard = createServerFn({ method: "POST" })
 
 export const adminGerarPdfFinal = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) =>
-    z.object({ session: z.string().min(1), id: z.string().min(1) }).parse(d),
+    z
+      .object({
+        session: z.string().min(1),
+        id: z.string().min(1),
+        /** Só gera pra visualizar — não altera status do lead. */
+        somenteVisualizar: z.boolean().optional().default(false),
+      })
+      .parse(d),
   )
   .handler(async ({ data }) => {
     exigirSessao(data.session);
@@ -235,10 +242,12 @@ export const adminGerarPdfFinal = createServerFn({ method: "POST" })
       marcaDagua: false,
     });
 
-    await atualizarSolicitacao(data.id, {
-      status: registro.status === "entregue" ? "entregue" : "pago",
-      pdfFinalGeradoEm: new Date().toISOString(),
-    });
+    if (!data.somenteVisualizar) {
+      await atualizarSolicitacao(data.id, {
+        status: registro.status === "entregue" ? "entregue" : "pago",
+        pdfFinalGeradoEm: new Date().toISOString(),
+      });
+    }
 
     const nomeArquivo = `atestado-${registro.paciente
       .normalize("NFD")
@@ -252,6 +261,7 @@ export const adminGerarPdfFinal = createServerFn({ method: "POST" })
       success: true as const,
       pdf: bytesToDataUrl(bytes),
       filename: nomeArquivo,
+      paciente: registro.paciente,
     };
   });
 
