@@ -610,20 +610,23 @@ async function buildOutrosPdf(data: AtestadoPdfInput, hospital: Hospital): Promi
   const dataEmissao = formatarDataExtenso(data.dataInicio);
   draw(`${local}, ${dataEmissao}.`, L.dataLocal.x, L.dataLocal.y, 11, false, 400);
 
-  // Nome/CRM da médica (não-Unimed) — cobre eventual texto do template
+  // Nome/CRM da médica (não-Unimed) — wipe estreito só na linha do nome do template
   const medicoInfo = medicoParaHospital(data.hospitalId);
   if (!isHospitalUnimed(data.hospitalId)) {
-    // Cobre nome/assinatura antigos do template e grava a Dra. Helena
+    const nomeY = L.medico.y;
+    const crmY = L.medico.y - 14;
     page.drawRectangle({
-      x: 60,
-      y: L.medico.y - 50,
-      width: page.getWidth() - 120,
-      height: 90,
+      x: 90,
+      y: crmY - 2,
+      width: page.getWidth() - 180,
+      height: nomeY - crmY + 16,
       color: rgb(1, 1, 1),
       borderWidth: 0,
     });
-    drawCentered(`${medicoInfo.nomePdf}`, L.medico.y + 8, 10, true, 420);
-    drawCentered(`CRM ${formatarCrmMedico(medicoInfo, uf || "SP")}`, L.medico.y - 8, 9, false, 420);
+    drawCentered(`${medicoInfo.nomePdf}`, nomeY, 10, true, 420);
+    drawCentered(`CRM ${formatarCrmMedico(medicoInfo, uf || "SP")}`, crmY, 9, false, 420);
+    // Garante data/local acima (wipe antigo cobria essa linha)
+    draw(`${local}, ${dataEmissao}.`, L.dataLocal.x, L.dataLocal.y, 11, false, 400);
   }
 
   if (data.validacaoUrl) {
