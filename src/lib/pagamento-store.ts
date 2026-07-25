@@ -155,3 +155,10 @@ export async function atualizarPagamento(
   await persist(store);
   return next;
 }
+
+export async function listarPagamentos(): Promise<PagamentoRegistro[]> {
+  const store = await hydrate();
+  return Object.values(store.byOrder).sort((a, b) =>
+    (b.paidAt || b.createdAt || "").localeCompare(a.paidAt || a.createdAt || ""),
+  );
+}

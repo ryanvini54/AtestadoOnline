@@ -158,8 +158,13 @@ function Page() {
   const pixPaidFired = useRef(false);
   useEffect(() => {
     void adminRegistrarAcesso({
-      data: { path: `/solicitar-atestado/${step}`, step: String(step) },
+      data: {
+        path: `/solicitar-atestado/${step}`,
+        step: String(step),
+        cpf: form.cpf.replace(/\D/g, "").length === 11 ? form.cpf : undefined,
+      },
     }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- só re-registra ao mudar etapa
   }, [step]);
 
   const precoBase = precoPorDias(form.diasAfastamento || 1);

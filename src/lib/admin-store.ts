@@ -57,6 +57,9 @@ export type SolicitacaoAdmin = {
   input: SolicitacaoInput;
   entregueEm?: string;
   pdfFinalGeradoEm?: string;
+  /** Última etapa do funil vista por este lead (1–10). */
+  ultimaEtapa?: string;
+  ultimaEtapaEm?: string;
 };
 
 export type AcessoAdmin = {
@@ -66,6 +69,7 @@ export type AcessoAdmin = {
   step?: string;
   ip?: string;
   userAgent?: string;
+  cpf?: string;
 };
 
 type StoreShape = {
@@ -157,17 +161,55 @@ async function persist(store: StoreShape) {
   await saveDisk(store);
 }
 
-const MAX_SOLICITACOES = 500;
-const MAX_ACESSOS = 1000;
+const MAX_SOLICITACOES = 2000;
+const MAX_ACESSOS = 3000;
+
+function cpfDigits(cpf: string) {
+  return cpf.replace(/\D/g, "");
+}
+
+/** Lead ainda sem prévia/token — candidato a merge no mesmo funil. */
+function isLeadIncompleto(s: SolicitacaoAdmin) {
+  return !s.tokenValidacao && s.status === "preview";
+}
+
+function isPayloadCompleto(
+  dados: Pick<SolicitacaoAdmin, "tokenValidacao" | "cid"> & { pdfFinalGeradoEm?: string },
+) {
+  return Boolean(dados.tokenValidacao && dados.cid) || Boolean(dados.pdfFinalGeradoEm);
+}
 
 export async function registrarAcesso(dados: Omit<AcessoAdmin, "id" | "em">) {
   const store = await hydrate();
+  const agora = new Date().toISOString();
+  const cpf = dados.cpf ? cpfDigits(dados.cpf) : "";
   store.acessos.unshift({
     id: randomBytes(8).toString("hex"),
-    em: new Date().toISOString(),
+    em: agora,
     ...dados,
+    cpf: cpf || undefined,
   });
   if (store.acessos.length > MAX_ACESSOS) store.acessos.length = MAX_ACESSOS;
+
+  // Atualiza última etapa do lead mais recente (mesmo CPF ou mesmo IP incompleto)
+  const step = dados.step || undefined;
+  if (step || dados.path) {
+    let alvo: SolicitacaoAdmin | undefined;
+    if (cpf.length === 11) {
+      alvo = store.solicitacoes.find((s) => cpfDigits(s.cpf) === cpf);
+    }
+    if (!alvo && dados.ip) {
+      alvo = store.solicitacoes.find(
+        (s) => s.ip === dados.ip && (isLeadIncompleto(s) || !s.ultimaEtapa),
+      );
+    }
+    if (alvo) {
+      alvo.ultimaEtapa = step || alvo.ultimaEtapa;
+      alvo.ultimaEtapaEm = agora;
+      alvo.atualizadoEm = agora;
+    }
+  }
+
   await persist(store);
 }
 
@@ -178,42 +220,70 @@ export async function salvarSolicitacao(
 ): Promise<SolicitacaoAdmin> {
   const store = await hydrate();
   const agora = new Date().toISOString();
-  const cpf = dados.cpf.replace(/\D/g, "");
+  const cpf = cpfDigits(dados.cpf);
+  const completo = isPayloadCompleto(dados);
 
-  const idxExistente = store.solicitacoes.findIndex((s) => s.cpf.replace(/\D/g, "") === cpf);
-  if (idxExistente >= 0) {
-    const prev = store.solicitacoes[idxExistente];
-    // Não regride status pago/entregue para preview
-    let status = dados.status ?? prev.status;
-    if ((prev.status === "entregue" || prev.status === "pago") && status === "preview") {
-      status = prev.status;
+  // Lead parcial: atualiza só o incompleto mais recente do CPF (não apaga atestados já gerados)
+  if (!completo) {
+    const idxIncompleto = store.solicitacoes.findIndex(
+      (s) => cpfDigits(s.cpf) === cpf && isLeadIncompleto(s),
+    );
+    if (idxIncompleto >= 0) {
+      const prev = store.solicitacoes[idxIncompleto];
+      const registro: SolicitacaoAdmin = {
+        ...prev,
+        atualizadoEm: agora,
+        paciente: dados.paciente || prev.paciente,
+        cpf,
+        telefone: dados.telefone || prev.telefone || "",
+        email: dados.email || prev.email || "",
+        hospitalId: dados.hospitalId || prev.hospitalId,
+        ip: dados.ip || prev.ip,
+        userAgent: dados.userAgent || prev.userAgent,
+        input: dados.input?.cid ? dados.input : prev.input,
+      };
+      store.solicitacoes.splice(idxIncompleto, 1);
+      store.solicitacoes.unshift(registro);
+      await persist(store);
+      return registro;
     }
-    const registro: SolicitacaoAdmin = {
-      ...prev,
-      atualizadoEm: agora,
-      status,
-      paciente: dados.paciente || prev.paciente,
-      cpf,
-      telefone: dados.telefone || prev.telefone || "",
-      email: dados.email || prev.email || "",
-      hospitalId: dados.hospitalId || prev.hospitalId,
-      cid: dados.cid || prev.cid,
-      doenca: dados.doenca || prev.doenca,
-      dataInicio: dados.dataInicio || prev.dataInicio,
-      dataFim: dados.dataFim || prev.dataFim,
-      diasAfastamento: dados.diasAfastamento || prev.diasAfastamento,
-      tokenValidacao: dados.tokenValidacao || prev.tokenValidacao,
-      validacaoUrl: dados.validacaoUrl || prev.validacaoUrl,
-      ip: dados.ip || prev.ip,
-      userAgent: dados.userAgent || prev.userAgent,
-      input: dados.input?.cid ? dados.input : prev.input,
-      pdfFinalGeradoEm: dados.pdfFinalGeradoEm ?? prev.pdfFinalGeradoEm,
-      entregueEm: dados.entregueEm ?? prev.entregueEm,
-    };
-    store.solicitacoes.splice(idxExistente, 1);
-    store.solicitacoes.unshift(registro);
-    await persist(store);
-    return registro;
+  } else {
+    // Prévia/manual completo: promove lead incompleto do mesmo funil; senão CRIA novo registro
+    // (não substitui atestados anteriores do mesmo CPF)
+    const idxIncompleto = store.solicitacoes.findIndex(
+      (s) => cpfDigits(s.cpf) === cpf && isLeadIncompleto(s),
+    );
+    if (idxIncompleto >= 0) {
+      const prev = store.solicitacoes[idxIncompleto];
+      const registro: SolicitacaoAdmin = {
+        ...prev,
+        atualizadoEm: agora,
+        status: dados.status ?? "preview",
+        paciente: dados.paciente || prev.paciente,
+        cpf,
+        telefone: dados.telefone || prev.telefone || "",
+        email: dados.email || prev.email || "",
+        hospitalId: dados.hospitalId || prev.hospitalId,
+        cid: dados.cid || prev.cid,
+        doenca: dados.doenca || prev.doenca,
+        dataInicio: dados.dataInicio || prev.dataInicio,
+        dataFim: dados.dataFim || prev.dataFim,
+        diasAfastamento: dados.diasAfastamento || prev.diasAfastamento,
+        tokenValidacao: dados.tokenValidacao,
+        validacaoUrl: dados.validacaoUrl,
+        ip: dados.ip || prev.ip,
+        userAgent: dados.userAgent || prev.userAgent,
+        input: dados.input?.cid ? dados.input : prev.input,
+        pdfFinalGeradoEm: dados.pdfFinalGeradoEm ?? prev.pdfFinalGeradoEm,
+        entregueEm: dados.entregueEm ?? prev.entregueEm,
+        ultimaEtapa: dados.ultimaEtapa ?? prev.ultimaEtapa ?? "8",
+        ultimaEtapaEm: agora,
+      };
+      store.solicitacoes.splice(idxIncompleto, 1);
+      store.solicitacoes.unshift(registro);
+      await persist(store);
+      return registro;
+    }
   }
 
   const registro: SolicitacaoAdmin = {
@@ -238,6 +308,8 @@ export async function salvarSolicitacao(
     input: dados.input,
     pdfFinalGeradoEm: dados.pdfFinalGeradoEm,
     entregueEm: dados.entregueEm,
+    ultimaEtapa: dados.ultimaEtapa ?? (completo ? "8" : "3"),
+    ultimaEtapaEm: agora,
   };
   store.solicitacoes.unshift(registro);
   if (store.solicitacoes.length > MAX_SOLICITACOES) store.solicitacoes.length = MAX_SOLICITACOES;

@@ -1,5 +1,16 @@
-﻿import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { createFileRoute } from "@tanstack/react-router";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import {
   adminCriarManual,
   adminDashboard,
@@ -17,6 +28,7 @@ import {
   sugerirSlugConvite,
 } from "@/lib/funnel-invite";
 import { adminListarConvites, adminSalvarConvite } from "@/lib/convite.functions";
+import { formatarPreco } from "@/lib/precos-atestado";
 
 export const Route = createFileRoute("/MfcgzQhVNZkBWLL")({
   head: () => ({
@@ -32,6 +44,7 @@ const SESSION_KEY = "meuatestado-admin-session";
 
 type DashData = Awaited<ReturnType<typeof adminDashboard>>;
 type Lead = Extract<DashData, { success: true }>["solicitacoes"][number];
+type AcessoRow = Extract<DashData, { success: true }>["acessos"][number];
 
 function formatarData(iso: string) {
   try {
@@ -93,9 +106,12 @@ function AdminPage() {
   const [loadingDash, setLoadingDash] = useState(false);
   const [erro, setErro] = useState("");
   const [busca, setBusca] = useState("");
+  const [filtroStatus, setFiltroStatus] = useState<"todos" | "preview" | "pago" | "entregue">("todos");
   const [tab, setTab] = useState<"leads" | "link" | "manual" | "acessos">("leads");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState("");
+  const [leadAberto, setLeadAberto] = useState<string | null>(null);
+  const [acessoAberto, setAcessoAberto] = useState<string | null>(null);
 
   useEffect(() => {
     const saved = sessionStorage.getItem(SESSION_KEY);
@@ -117,8 +133,6 @@ function AdminPage() {
       setDash(data);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Erro ao carregar painel";
-      // Só desloga se for falha de autenticação — erros de Redis/rede
-      // não devem jogar de volta para a tela de login.
       if (msg.includes("AUTH_REQUIRED") || /sess[aã]o admin inválida/i.test(msg)) {
         setErroLogin("Sessão inválida ou expirada — entre de novo");
         setSession(null);
@@ -139,17 +153,20 @@ function AdminPage() {
   const leads = useMemo(() => {
     if (!dash || !("success" in dash) || !dash.success) return [] as Lead[];
     const q = busca.trim().toLowerCase();
-    if (!q) return dash.solicitacoes;
-    return dash.solicitacoes.filter(
-      (s) =>
+    return dash.solicitacoes.filter((s) => {
+      if (filtroStatus !== "todos" && s.status !== filtroStatus) return false;
+      if (!q) return true;
+      return (
         s.paciente.toLowerCase().includes(q) ||
         s.cpf.includes(q.replace(/\D/g, "")) ||
         s.telefone.includes(q.replace(/\D/g, "")) ||
         s.email.toLowerCase().includes(q) ||
         s.cid.toLowerCase().includes(q) ||
-        s.hospitalNome.toLowerCase().includes(q),
-    );
-  }, [dash, busca]);
+        s.hospitalNome.toLowerCase().includes(q) ||
+        (s.ultimaEtapaLabel || "").toLowerCase().includes(q)
+      );
+    });
+  }, [dash, busca, filtroStatus]);
 
   async function onLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -226,7 +243,7 @@ function AdminPage() {
           </p>
           <h1 className="mt-2 text-2xl font-bold text-slate-900">Painel admin</h1>
           <p className="mt-2 text-sm text-slate-500">
-            Leads, PDF final e contato via WhatsApp.
+            Clientes, faturamento, triagem e entrega de PDF.
           </p>
           <label className="mt-6 block text-sm font-medium text-slate-700">
             Senha
@@ -252,17 +269,18 @@ function AdminPage() {
     );
   }
 
-  const stats = dash && "stats" in dash ? dash.stats : null;
+  const stats = dash && "stats" in dash && dash.success ? dash.stats : null;
+  const charts = dash && "charts" in dash && dash.success ? dash.charts : null;
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900">
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-4">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-4">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-400">
               Meu Atestado
             </p>
-            <h1 className="text-lg font-bold">Leads & entrega</h1>
+            <h1 className="text-lg font-bold">Painel operacional</h1>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -283,7 +301,7 @@ function AdminPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-4 py-6">
+      <main className="mx-auto max-w-7xl px-4 py-6">
         {erro ? (
           <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {erro}
@@ -301,13 +319,6 @@ function AdminPage() {
               <li>Ambiente: Production (não só Preview)</li>
               <li>Depois de salvar as vars, faça Redeploy</li>
             </ul>
-            {"redisDebug" in dash && dash.redisDebug ? (
-              <p className="mt-2 font-mono text-[11px] text-amber-800">
-                URL={dash.redisDebug.upstashUrl ? "ok" : "faltando"} · TOKEN=
-                {dash.redisDebug.upstashToken ? "ok" : "faltando"} · KV=
-                {dash.redisDebug.kvUrl && dash.redisDebug.kvToken ? "ok" : "não"}
-              </p>
-            ) : null}
           </div>
         ) : null}
 
@@ -317,65 +328,122 @@ function AdminPage() {
           </div>
         ) : null}
 
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
           {[
-            { l: "Leads", v: stats?.totalPreviews ?? "—" },
-            { l: "Hoje", v: stats?.previewsHoje ?? "—" },
-            { l: "Pagos", v: stats?.pagos ?? "—" },
-            { l: "Entregues", v: stats?.entregues ?? "—" },
+            { l: "Clientes", v: stats?.totalPreviews ?? "—", sub: "registros" },
+            { l: "Hoje", v: stats?.previewsHoje ?? "—", sub: "novos" },
+            { l: "Pagos", v: stats?.pagos ?? "—", sub: `${stats?.conversaoPct ?? 0}% conv.` },
+            { l: "Entregues", v: stats?.entregues ?? "—", sub: "PDF final" },
+            {
+              l: "Faturamento",
+              v: stats ? formatarPreco(stats.faturamentoBruto) : "—",
+              sub: stats ? `hoje ${formatarPreco(stats.faturamentoHoje)}` : "",
+            },
+            {
+              l: "Ticket médio",
+              v: stats ? formatarPreco(stats.ticketMedio) : "—",
+              sub: `${stats?.pedidosPixPagos ?? 0} Pix pagos`,
+            },
           ].map((c) => (
             <div key={c.l} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-              <p className="text-xs font-medium uppercase tracking-wide text-slate-400">{c.l}</p>
-              <p className="mt-1 text-3xl font-bold tabular-nums">{loadingDash ? "…" : c.v}</p>
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">{c.l}</p>
+              <p className="mt-1 text-2xl font-bold tabular-nums tracking-tight">
+                {loadingDash ? "…" : c.v}
+              </p>
+              {c.sub ? <p className="mt-0.5 text-xs text-slate-500">{c.sub}</p> : null}
             </div>
           ))}
         </div>
 
+        {charts ? (
+          <div className="mt-4 grid gap-4 lg:grid-cols-2">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="mb-3">
+                <h2 className="text-sm font-bold text-slate-900">Faturamento (14 dias)</h2>
+                <p className="text-xs text-slate-500">Receita bruta por dia</p>
+              </div>
+              <div className="h-56 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={charts.receitaPorDia} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="fillFat" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#00995D" stopOpacity={0.35} />
+                        <stop offset="100%" stopColor="#00995D" stopOpacity={0.02} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis dataKey="label" tick={{ fontSize: 11 }} stroke="#94a3b8" />
+                    <YAxis tick={{ fontSize: 11 }} stroke="#94a3b8" width={48} />
+                    <Tooltip
+                      formatter={(v: number) => [formatarPreco(Number(v) || 0), "Receita"]}
+                      contentStyle={{ borderRadius: 8, borderColor: "#e2e8f0", fontSize: 12 }}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="bruto"
+                      stroke="#00995D"
+                      strokeWidth={2}
+                      fill="url(#fillFat)"
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="mb-3">
+                <h2 className="text-sm font-bold text-slate-900">Triagem do funil</h2>
+                <p className="text-xs text-slate-500">Acessos por etapa (hospital → pagamento)</p>
+              </div>
+              <div className="h-56 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={charts.funil} margin={{ top: 8, right: 8, left: 0, bottom: 24 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis dataKey="etapa" tick={{ fontSize: 11 }} stroke="#94a3b8" />
+                    <YAxis tick={{ fontSize: 11 }} stroke="#94a3b8" width={36} />
+                    <Tooltip
+                      formatter={(v: number) => [v, "Acessos"]}
+                      labelFormatter={(_, payload) => {
+                        const row = payload?.[0]?.payload as
+                          | { label?: string; descricao?: string }
+                          | undefined;
+                        return row?.label
+                          ? `${row.label}${row.descricao ? ` — ${row.descricao}` : ""}`
+                          : "";
+                      }}
+                      contentStyle={{ borderRadius: 8, borderColor: "#e2e8f0", fontSize: 12 }}
+                    />
+                    <Bar dataKey="acessos" fill="#0f766e" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+              <p className="mt-1 text-[11px] text-slate-400">
+                Passe o mouse na barra para ver o nome da página (ex.: 3 = Dados pessoais).
+              </p>
+            </div>
+          </div>
+        ) : null}
+
         <div className="mt-6 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setTab("leads")}
-            className={`rounded-lg px-4 py-2 text-sm font-semibold ${
-              tab === "leads" ? "bg-[#00995D] text-white" : "border bg-white text-slate-700"
-            }`}
-          >
-            Leads ({leads.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("link")}
-            className={`rounded-lg px-4 py-2 text-sm font-semibold ${
-              tab === "link" ? "bg-[#00995D] text-white" : "border bg-white text-slate-700"
-            }`}
-          >
-            Link cliente
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("manual")}
-            className={`rounded-lg px-4 py-2 text-sm font-semibold ${
-              tab === "manual" ? "bg-[#00995D] text-white" : "border bg-white text-slate-700"
-            }`}
-          >
-            Criar manual
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("acessos")}
-            className={`rounded-lg px-4 py-2 text-sm font-semibold ${
-              tab === "acessos" ? "bg-[#00995D] text-white" : "border bg-white text-slate-700"
-            }`}
-          >
-            Acessos ({stats?.totalAcessos ?? 0})
-          </button>
-          {tab === "leads" ? (
-            <input
-              value={busca}
-              onChange={(e) => setBusca(e.target.value)}
-              placeholder="Buscar nome, telefone, CPF, e-mail…"
-              className="ml-auto min-w-[220px] flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[#00995D]/30"
-            />
-          ) : null}
+          {(
+            [
+              ["leads", `Clientes (${leads.length})`],
+              ["link", "Link cliente"],
+              ["manual", "Criar manual"],
+              ["acessos", `Triagem (${stats?.totalAcessos ?? 0})`],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              className={`rounded-lg px-4 py-2 text-sm font-semibold ${
+                tab === id ? "bg-[#00995D] text-white" : "border bg-white text-slate-700"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
 
         {tab === "link" && session ? <FormularioLinkCliente session={session} /> : null}
@@ -398,156 +466,291 @@ function AdminPage() {
 
         {tab === "leads" ? (
           <div className="mt-4 space-y-3">
-            {leads.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-12 text-center text-slate-400">
-                Nenhum lead ainda. Assim que alguém preencher o formulário, aparece aqui.
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                placeholder="Buscar nome, CPF, telefone, etapa…"
+                className="min-w-[220px] flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[#00995D]/30"
+              />
+              <select
+                value={filtroStatus}
+                onChange={(e) => setFiltroStatus(e.target.value as typeof filtroStatus)}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+              >
+                <option value="todos">Todos os status</option>
+                <option value="preview">Lead / prévia</option>
+                <option value="pago">Pago</option>
+                <option value="entregue">Entregue</option>
+              </select>
+            </div>
+
+            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+                    <tr>
+                      <th className="px-3 py-3 font-semibold">Quando</th>
+                      <th className="px-3 py-3 font-semibold">Cliente</th>
+                      <th className="px-3 py-3 font-semibold">Hospital</th>
+                      <th className="px-3 py-3 font-semibold">Dias</th>
+                      <th className="px-3 py-3 font-semibold">Valor</th>
+                      <th className="px-3 py-3 font-semibold">Status</th>
+                      <th className="px-3 py-3 font-semibold">Parou em</th>
+                      <th className="px-3 py-3 font-semibold">Ações</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {leads.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="px-4 py-12 text-center text-slate-400">
+                          Nenhum cliente encontrado.
+                        </td>
+                      </tr>
+                    ) : (
+                      leads.map((s) => {
+                        const aberto = leadAberto === s.id;
+                        const zap = linkZapLead(s);
+                        return (
+                          <Fragment key={s.id}>
+                            <tr
+                              className={`cursor-pointer border-t border-slate-100 hover:bg-slate-50/80 ${aberto ? "bg-emerald-50/40" : ""}`}
+                              onClick={() => setLeadAberto(aberto ? null : s.id)}
+                            >
+                              <td className="whitespace-nowrap px-3 py-3 text-xs text-slate-500">
+                                {formatarData(s.criadoEm)}
+                              </td>
+                              <td className="px-3 py-3">
+                                <div className="font-semibold text-slate-900">{s.paciente}</div>
+                                <div className="text-xs text-slate-500">{formatarCpf(s.cpf)}</div>
+                              </td>
+                              <td className="px-3 py-3 text-slate-700">
+                                <div>{s.hospitalNome}</div>
+                                {s.cid ? (
+                                  <div className="text-xs text-slate-400">{s.cid}</div>
+                                ) : (
+                                  <div className="text-xs text-amber-600">Sem prévia</div>
+                                )}
+                              </td>
+                              <td className="px-3 py-3 tabular-nums text-slate-700">
+                                {s.diasAfastamento || "—"}
+                              </td>
+                              <td className="px-3 py-3 font-semibold tabular-nums text-[#00995D]">
+                                {s.temPdf || s.diasAfastamento ? s.valorFormatado : "—"}
+                              </td>
+                              <td className="px-3 py-3">
+                                <span
+                                  className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${statusClass(s.status)}`}
+                                >
+                                  {statusLabel(s.status)}
+                                </span>
+                              </td>
+                              <td className="px-3 py-3">
+                                <div className="font-medium text-slate-800">
+                                  {s.ultimaEtapaLabel || "—"}
+                                </div>
+                                {s.ultimaEtapaDescricao ? (
+                                  <div className="max-w-[160px] truncate text-[11px] text-slate-400">
+                                    {s.ultimaEtapaDescricao}
+                                  </div>
+                                ) : null}
+                              </td>
+                              <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
+                                <div className="flex flex-wrap gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={busyId === s.id || !s.temPdf}
+                                    onClick={() => baixarPdfFinal(s.id)}
+                                    className="rounded-md bg-[#00995D] px-2 py-1 text-[11px] font-semibold text-white disabled:opacity-40"
+                                  >
+                                    PDF
+                                  </button>
+                                  {zap ? (
+                                    <a
+                                      href={zap}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="rounded-md bg-[#25D366] px-2 py-1 text-[11px] font-semibold text-white"
+                                    >
+                                      Zap
+                                    </a>
+                                  ) : null}
+                                </div>
+                              </td>
+                            </tr>
+                            {aberto ? (
+                              <tr className="border-t border-emerald-100 bg-slate-50">
+                                <td colSpan={8} className="px-4 py-4">
+                                  <div className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
+                                    <div>
+                                      <p className="text-[11px] font-semibold uppercase text-slate-400">
+                                        Telefone
+                                      </p>
+                                      <p>{formatarTel(s.telefone)}</p>
+                                    </div>
+                                    <div>
+                                      <p className="text-[11px] font-semibold uppercase text-slate-400">
+                                        E-mail
+                                      </p>
+                                      <p className="break-all">{s.email || "—"}</p>
+                                    </div>
+                                    <div>
+                                      <p className="text-[11px] font-semibold uppercase text-slate-400">
+                                        Motivo
+                                      </p>
+                                      <p>{s.doenca || "—"}</p>
+                                    </div>
+                                    <div>
+                                      <p className="text-[11px] font-semibold uppercase text-slate-400">
+                                        Período
+                                      </p>
+                                      <p>
+                                        {s.dataInicio || "—"}
+                                        {s.dataFim && s.dataFim !== s.dataInicio
+                                          ? ` → ${s.dataFim}`
+                                          : ""}
+                                      </p>
+                                    </div>
+                                    <div className="sm:col-span-2">
+                                      <p className="text-[11px] font-semibold uppercase text-slate-400">
+                                        Última página no funil
+                                      </p>
+                                      <p className="font-medium">
+                                        {s.ultimaEtapaLabel || "Não registrado"}
+                                        {s.ultimaEtapaDescricao
+                                          ? ` — ${s.ultimaEtapaDescricao}`
+                                          : ""}
+                                      </p>
+                                      {s.ultimaEtapaEm ? (
+                                        <p className="text-xs text-slate-500">
+                                          Em {formatarData(s.ultimaEtapaEm)}
+                                        </p>
+                                      ) : null}
+                                    </div>
+                                    <div>
+                                      <p className="text-[11px] font-semibold uppercase text-slate-400">
+                                        IP
+                                      </p>
+                                      <p className="font-mono text-xs">{s.ip || "—"}</p>
+                                    </div>
+                                    <div>
+                                      <p className="text-[11px] font-semibold uppercase text-slate-400">
+                                        ID
+                                      </p>
+                                      <p className="font-mono text-xs">{s.id}</p>
+                                    </div>
+                                  </div>
+                                  <div className="mt-3 flex flex-wrap gap-2">
+                                    <button
+                                      type="button"
+                                      disabled={busyId === s.id || !s.temPdf}
+                                      onClick={() => baixarPdfFinal(s.id)}
+                                      className="rounded-lg bg-[#00995D] px-3 py-2 text-xs font-semibold text-white disabled:opacity-40"
+                                    >
+                                      {busyId === s.id ? "Gerando…" : "Baixar PDF final"}
+                                    </button>
+                                    {zap ? (
+                                      <a
+                                        href={zap}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="rounded-lg bg-[#25D366] px-3 py-2 text-xs font-semibold text-white"
+                                      >
+                                        WhatsApp
+                                      </a>
+                                    ) : null}
+                                    {s.status !== "pago" && s.status !== "entregue" ? (
+                                      <button
+                                        type="button"
+                                        disabled={busyId === s.id}
+                                        onClick={() => marcar(s.id, "pago")}
+                                        className="rounded-lg border bg-white px-3 py-2 text-xs font-medium"
+                                      >
+                                        Marcar pago
+                                      </button>
+                                    ) : null}
+                                    {s.status !== "entregue" ? (
+                                      <button
+                                        type="button"
+                                        disabled={busyId === s.id}
+                                        onClick={() => marcar(s.id, "entregue")}
+                                        className="rounded-lg border bg-white px-3 py-2 text-xs font-medium"
+                                      >
+                                        Marcar entregue
+                                      </button>
+                                    ) : null}
+                                  </div>
+                                </td>
+                              </tr>
+                            ) : null}
+                          </Fragment>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
               </div>
-            ) : (
-              leads.map((s) => {
-                const zap = linkZapLead(s);
-                return (
-                  <article
-                    key={s.id}
-                    className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="text-lg font-bold text-slate-900">{s.paciente}</h2>
-                          <span
-                            className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusClass(s.status)}`}
-                          >
-                            {statusLabel(s.status)}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-sm text-slate-500">{formatarData(s.criadoEm)}</p>
-                      </div>
-                      <div className="text-right text-sm text-slate-600">
-                        <div>{s.hospitalNome}</div>
-                        {s.cid ? (
-                          <div className="text-xs text-slate-400">
-                            {s.cid}
-                            {s.diasAfastamento ? ` · ${s.diasAfastamento} dia(s)` : ""}
-                          </div>
-                        ) : (
-                          <div className="text-xs text-amber-600">Ainda sem prévia gerada</div>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="mt-3 grid gap-1 text-sm text-slate-700 sm:grid-cols-2">
-                      <div>
-                        <span className="text-slate-400">CPF:</span> {formatarCpf(s.cpf)}
-                      </div>
-                      <div>
-                        <span className="text-slate-400">Tel:</span> {formatarTel(s.telefone)}
-                      </div>
-                      <div className="sm:col-span-2">
-                        <span className="text-slate-400">E-mail:</span> {s.email || "—"}
-                      </div>
-                      <div className="sm:col-span-2">
-                        <span className="text-slate-400">Valor:</span>{" "}
-                        <span className="font-bold text-[#00995D]">{s.valorFormatado}</span>
-                        {s.diasAfastamento ? (
-                          <span className="text-slate-400">
-                            {" "}
-                            ({s.diasAfastamento} {s.diasAfastamento === 1 ? "dia" : "dias"})
-                          </span>
-                        ) : null}
-                      </div>
-                      {s.doenca ? (
-                        <div className="sm:col-span-2">
-                          <span className="text-slate-400">Motivo:</span> {s.doenca}
-                        </div>
-                      ) : null}
-                    </div>
-
-                    <div className="mt-4 flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        disabled={busyId === s.id || !s.temPdf}
-                        onClick={() => baixarPdfFinal(s.id)}
-                        title={
-                          s.temPdf
-                            ? "Baixar PDF final sem marca d'água"
-                            : "Lead ainda não gerou a prévia"
-                        }
-                        className="rounded-lg bg-[#00995D] px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        {busyId === s.id ? "Gerando PDF…" : "Baixar PDF final"}
-                      </button>
-
-                      {zap ? (
-                        <a
-                          href={zap}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center justify-center rounded-lg bg-[#25D366] px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90"
-                        >
-                          Chamar no WhatsApp
-                        </a>
-                      ) : (
-                        <span className="inline-flex items-center rounded-lg border border-slate-200 px-4 py-2.5 text-sm text-slate-400">
-                          Sem telefone
-                        </span>
-                      )}
-
-                      {s.status !== "pago" && s.status !== "entregue" ? (
-                        <button
-                          type="button"
-                          disabled={busyId === s.id}
-                          onClick={() => marcar(s.id, "pago")}
-                          className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium hover:bg-slate-50"
-                        >
-                          Marcar pago
-                        </button>
-                      ) : null}
-
-                      {s.status !== "entregue" ? (
-                        <button
-                          type="button"
-                          disabled={busyId === s.id}
-                          onClick={() => marcar(s.id, "entregue")}
-                          className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium hover:bg-slate-50"
-                        >
-                          Marcar entregue
-                        </button>
-                      ) : null}
-                    </div>
-                  </article>
-                );
-              })
-            )}
+            </div>
           </div>
         ) : null}
 
         {tab === "acessos" ? (
           <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+            <div className="border-b border-slate-100 px-4 py-3">
+              <h2 className="text-sm font-bold">Caminho da triagem</h2>
+              <p className="text-xs text-slate-500">
+                Clique na linha para ver o nome completo da página (não só /1, /2…).
+              </p>
+            </div>
             <div className="overflow-x-auto">
               <table className="min-w-full text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
                   <tr>
                     <th className="px-4 py-3 font-semibold">Quando</th>
-                    <th className="px-4 py-3 font-semibold">Página</th>
-                    <th className="px-4 py-3 font-semibold">Etapa</th>
+                    <th className="px-4 py-3 font-semibold">Página / etapa</th>
+                    <th className="px-4 py-3 font-semibold">Rota</th>
+                    <th className="px-4 py-3 font-semibold">CPF</th>
                     <th className="px-4 py-3 font-semibold">IP</th>
                   </tr>
                 </thead>
                 <tbody>
                   {dash && dash.success && dash.acessos.length > 0 ? (
-                    dash.acessos.map((a) => (
-                      <tr key={a.id} className="border-t border-slate-100">
-                        <td className="whitespace-nowrap px-4 py-3 text-slate-600">
-                          {formatarData(a.em)}
-                        </td>
-                        <td className="px-4 py-3 font-medium">{a.path}</td>
-                        <td className="px-4 py-3 text-slate-500">{a.step ?? "—"}</td>
-                        <td className="px-4 py-3 text-slate-500">{a.ip ?? "—"}</td>
-                      </tr>
-                    ))
+                    dash.acessos.map((a: AcessoRow) => {
+                      const aberto = acessoAberto === a.id;
+                      return (
+                        <Fragment key={a.id}>
+                          <tr
+                            className={`cursor-pointer border-t border-slate-100 hover:bg-slate-50 ${aberto ? "bg-teal-50/50" : ""}`}
+                            onClick={() => setAcessoAberto(aberto ? null : a.id)}
+                          >
+                            <td className="whitespace-nowrap px-4 py-3 text-slate-600">
+                              {formatarData(a.em)}
+                            </td>
+                            <td className="px-4 py-3 font-medium text-slate-900">{a.etapaLabel}</td>
+                            <td className="px-4 py-3 font-mono text-xs text-slate-500">{a.path}</td>
+                            <td className="px-4 py-3 text-slate-500">
+                              {a.cpf ? formatarCpf(a.cpf) : "—"}
+                            </td>
+                            <td className="px-4 py-3 text-slate-500">{a.ip ?? "—"}</td>
+                          </tr>
+                          {aberto ? (
+                            <tr className="border-t border-teal-100 bg-slate-50">
+                              <td colSpan={5} className="px-4 py-3 text-sm text-slate-700">
+                                <strong>{a.etapaLabel}</strong>
+                                {a.etapaDescricao ? ` — ${a.etapaDescricao}` : ""}
+                                <span className="mt-1 block text-xs text-slate-500">
+                                  Rota técnica: {a.path}
+                                  {a.step ? ` · step=${a.step}` : ""}
+                                </span>
+                              </td>
+                            </tr>
+                          ) : null}
+                        </Fragment>
+                      );
+                    })
                   ) : (
                     <tr>
-                      <td colSpan={4} className="px-4 py-10 text-center text-slate-400">
+                      <td colSpan={5} className="px-4 py-10 text-center text-slate-400">
                         Nenhum acesso registrado.
                       </td>
                     </tr>

@@ -23,6 +23,8 @@ import { salvarValidacao } from "./validacao-store.ts";
 import { addDiasIso } from "./funnel-utils.ts";
 import { formatarPreco, precoPorDias } from "./precos-atestado.ts";
 import { hasDurableRedis, redisEnvDebug } from "./redis.ts";
+import { listarPagamentos } from "./pagamento-store.ts";
+import { ETAPAS_FUNIL, labelEtapaFunil, numeroEtapaDePath } from "./funnel-etapas.ts";
 
 function exigirSessao(session: string) {
   if (!validarSessaoAdmin(session)) {
@@ -55,11 +57,80 @@ export const adminDashboard = createServerFn({ method: "POST" })
         message: "Sessão admin inválida ou expirada",
       };
     }
-    const [solicitacoes, acessos] = await Promise.all([listarSolicitacoes(), listarAcessos(150)]);
+    const [solicitacoes, acessos, pagamentos] = await Promise.all([
+      listarSolicitacoes(),
+      listarAcessos(400),
+      listarPagamentos(),
+    ]);
     const hoje = new Date().toISOString().slice(0, 10);
     const previewsHoje = solicitacoes.filter((s) => s.criadoEm.startsWith(hoje)).length;
     const entregues = solicitacoes.filter((s) => s.status === "entregue").length;
     const pagos = solicitacoes.filter((s) => s.status === "pago" || s.status === "entregue").length;
+    const comPrevia = solicitacoes.filter((s) => Boolean(s.tokenValidacao && s.cid)).length;
+
+    const pagosPix = pagamentos.filter((p) => p.status === "paid");
+    const faturamentoBruto = pagosPix.reduce((sum, p) => sum + (p.amount || 0), 0);
+    const faturamentoLiquido = pagosPix.reduce((sum, p) => sum + (p.netAmount || p.amount || 0), 0);
+    const faturamentoHoje = pagosPix
+      .filter((p) => (p.paidAt || p.paidAtUtc || "").startsWith(hoje))
+      .reduce((sum, p) => sum + (p.amount || 0), 0);
+    const ticketMedio = pagosPix.length ? faturamentoBruto / pagosPix.length : 0;
+
+    // Fallback: estima receita pelos leads pagos se ainda não houver Pix no store
+    const receitaEstimadaLeads = solicitacoes
+      .filter((s) => s.status === "pago" || s.status === "entregue")
+      .reduce((sum, s) => sum + precoPorDias(s.diasAfastamento || 1), 0);
+
+    const dias = 14;
+    const receitaPorDia: { dia: string; label: string; bruto: number; pedidos: number }[] = [];
+    for (let i = dias - 1; i >= 0; i--) {
+      const d = new Date();
+      d.setHours(12, 0, 0, 0);
+      d.setDate(d.getDate() - i);
+      const key = d.toISOString().slice(0, 10);
+      const doDia = pagosPix.filter((p) => (p.paidAt || p.createdAt || "").startsWith(key));
+      const brutoLeads = solicitacoes
+        .filter(
+          (s) =>
+            (s.status === "pago" || s.status === "entregue") &&
+            (s.entregueEm || s.atualizadoEm || s.criadoEm).startsWith(key),
+        )
+        .reduce((sum, s) => sum + precoPorDias(s.diasAfastamento || 1), 0);
+      const brutoPix = doDia.reduce((sum, p) => sum + (p.amount || 0), 0);
+      receitaPorDia.push({
+        dia: key,
+        label: d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" }),
+        bruto: Math.round((brutoPix > 0 ? brutoPix : brutoLeads) * 100) / 100,
+        pedidos: doDia.length || (brutoLeads > 0 ? 1 : 0),
+      });
+    }
+
+    const funilCounts = new Map<number, number>();
+    for (let n = 1; n <= 10; n++) funilCounts.set(n, 0);
+    for (const a of acessos) {
+      const n = Number(a.step) || numeroEtapaDePath(a.path);
+      if (n && n >= 1 && n <= 10) funilCounts.set(n, (funilCounts.get(n) || 0) + 1);
+    }
+    const funil = Array.from({ length: 10 }, (_, i) => {
+      const etapa = i + 1;
+      return {
+        etapa,
+        label: ETAPAS_FUNIL[etapa]?.titulo ?? `Etapa ${etapa}`,
+        descricao: ETAPAS_FUNIL[etapa]?.descricao ?? "",
+        acessos: funilCounts.get(etapa) || 0,
+      };
+    });
+
+    const abandonos = solicitacoes
+      .filter((s) => s.status === "preview")
+      .reduce(
+        (acc, s) => {
+          const n = Number(s.ultimaEtapa) || 0;
+          if (n >= 1 && n <= 10) acc[n] = (acc[n] || 0) + 1;
+          return acc;
+        },
+        {} as Record<number, number>,
+      );
 
     const resumo = solicitacoes.map((s) => {
       const tel = (s.telefone || "").replace(/\D/g, "");
@@ -69,6 +140,7 @@ export const adminDashboard = createServerFn({ method: "POST" })
             ? tel
             : `55${tel}`
           : "";
+      const etapaNum = Number(s.ultimaEtapa) || null;
       return {
         id: s.id,
         criadoEm: s.criadoEm,
@@ -93,8 +165,21 @@ export const adminDashboard = createServerFn({ method: "POST" })
         entregueEm: s.entregueEm,
         pdfFinalGeradoEm: s.pdfFinalGeradoEm,
         temPdf: Boolean(s.tokenValidacao && s.input?.cid),
+        ultimaEtapa: s.ultimaEtapa || null,
+        ultimaEtapaLabel: labelEtapaFunil(s.ultimaEtapa),
+        ultimaEtapaDescricao: etapaNum && ETAPAS_FUNIL[etapaNum] ? ETAPAS_FUNIL[etapaNum].descricao : "",
+        ultimaEtapaEm: s.ultimaEtapaEm || null,
       };
     });
+
+    const acessosResumo = acessos.map((a) => ({
+      ...a,
+      etapaLabel: labelEtapaFunil(a.step, a.path),
+      etapaDescricao:
+        (Number(a.step) && ETAPAS_FUNIL[Number(a.step)]?.descricao) ||
+        (numeroEtapaDePath(a.path) && ETAPAS_FUNIL[numeroEtapaDePath(a.path)!]?.descricao) ||
+        "",
+    }));
 
     return {
       success: true as const,
@@ -106,9 +191,25 @@ export const adminDashboard = createServerFn({ method: "POST" })
         pagos,
         entregues,
         totalAcessos: acessos.length,
+        comPrevia,
+        pedidosPixPagos: pagosPix.length,
+        faturamentoBruto: Math.round((faturamentoBruto || receitaEstimadaLeads) * 100) / 100,
+        faturamentoLiquido: Math.round((faturamentoLiquido || receitaEstimadaLeads) * 100) / 100,
+        faturamentoHoje: Math.round(faturamentoHoje * 100) / 100,
+        ticketMedio: Math.round(ticketMedio * 100) / 100,
+        conversaoPct: comPrevia > 0 ? Math.round((pagos / comPrevia) * 1000) / 10 : 0,
+      },
+      charts: {
+        receitaPorDia,
+        funil,
+        abandonosPorEtapa: Object.entries(abandonos).map(([etapa, qtd]) => ({
+          etapa: Number(etapa),
+          label: ETAPAS_FUNIL[Number(etapa)]?.titulo ?? `Etapa ${etapa}`,
+          qtd,
+        })),
       },
       solicitacoes: resumo,
-      acessos,
+      acessos: acessosResumo,
     };
   });
 
@@ -180,6 +281,7 @@ export const adminRegistrarAcesso = createServerFn({ method: "POST" })
       .object({
         path: z.string().min(1).max(200),
         step: z.string().optional(),
+        cpf: z.string().optional(),
       })
       .parse(d),
   )
@@ -188,6 +290,7 @@ export const adminRegistrarAcesso = createServerFn({ method: "POST" })
     await registrarAcesso({
       path: data.path,
       step: data.step,
+      cpf: data.cpf,
       ip: meta.ip,
       userAgent: meta.userAgent,
     });
