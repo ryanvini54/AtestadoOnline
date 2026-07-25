@@ -4,7 +4,7 @@ import { z } from "zod";
 import { buildAtestadoPdfBytes } from "./atestado-pdf.ts";
 import { CID_REGEX, normalizarCid } from "./cid-opcoes.ts";
 import { textoDoencaNoAtestado } from "./cid-categorias.ts";
-import { MEDICO_ATESTADO } from "./medico-atestado.ts";
+import { medicoParaHospital, formatarCrmMedico } from "./medico-atestado.ts";
 import { buscarValidacao, salvarValidacao } from "./validacao-store.ts";
 import { clientMeta } from "./request-meta.ts";
 import { salvarSolicitacao } from "./admin-store.ts";
@@ -79,6 +79,7 @@ export const gerarPreview = createServerFn({ method: "POST" })
     const dias = data.diasAfastamento || 1;
     const uf = (data.ufPaciente || "").toUpperCase();
     const cidade = [data.cidadePaciente, uf].filter(Boolean).join(" - ");
+    const medico = medicoParaHospital(data.hospitalId);
 
     const registro = await salvarValidacao({
       paciente: data.nome.trim(),
@@ -88,8 +89,8 @@ export const gerarPreview = createServerFn({ method: "POST" })
       doenca: textoDoencaNoAtestado(data.doenca, data.cid),
       dataAtendimento: formatarDataBr(data.dataInicio),
       periodoAfastamento: dias === 1 ? "1 dia(s)" : `${dias} dia(s)`,
-      medico: MEDICO_ATESTADO.nome,
-      crm: uf ? `${MEDICO_ATESTADO.crm} - ${uf}` : MEDICO_ATESTADO.crm,
+      medico: medico.nome,
+      crm: formatarCrmMedico(medico, uf),
       dataEmissao: formatarEmissaoValidacao(data.dataInicio, data.horaChegada),
     });
 

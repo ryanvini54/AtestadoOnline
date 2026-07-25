@@ -18,7 +18,7 @@ import { getHospitalById } from "./hospitais.ts";
 import { clientMeta } from "./request-meta.ts";
 import { CID_REGEX, normalizarCid } from "./cid-opcoes.ts";
 import { textoDoencaNoAtestado } from "./cid-categorias.ts";
-import { MEDICO_ATESTADO } from "./medico-atestado.ts";
+import { medicoParaHospital, formatarCrmMedico } from "./medico-atestado.ts";
 import { salvarValidacao } from "./validacao-store.ts";
 import { addDiasIso } from "./funnel-utils.ts";
 import { formatarPreco, precoPorDias } from "./precos-atestado.ts";
@@ -325,8 +325,8 @@ export const adminCriarManual = createServerFn({ method: "POST" })
       doenca: doencaTxt,
       dataAtendimento: formatarDataBr(data.dataInicio),
       periodoAfastamento: dias === 1 ? "1 dia(s)" : `${dias} dia(s)`,
-      medico: MEDICO_ATESTADO.nome,
-      crm: `${MEDICO_ATESTADO.crm} - ${uf}`,
+      medico: medicoParaHospital(data.hospitalId).nome,
+      crm: formatarCrmMedico(medicoParaHospital(data.hospitalId), uf),
       dataEmissao: `${formatarDataBr(data.dataInicio)} às ${input.horaChegada}`,
     });
 

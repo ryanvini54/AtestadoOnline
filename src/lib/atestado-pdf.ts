@@ -14,7 +14,8 @@ import { TEMPLATE_PDF_B64 } from "./atestado-template.ts";
 import { TEMPLATE_OUTROS_PDF_B64 } from "./atestado-template-outros.ts";
 import { textoDoencaNoAtestado } from "./cid-categorias.ts";
 import { getHospitalById, type Hospital } from "./hospitais.ts";
-import { MEDICO_ATESTADO } from "./medico-atestado.ts";
+import { medicoParaHospital, formatarCrmMedico } from "./medico-atestado.ts";
+import { isHospitalUnimed } from "./hospitais.ts";
 
 export type AtestadoPdfInput = {
   tipoAtestado: string;
@@ -456,7 +457,8 @@ async function buildUnimedPdf(data: AtestadoPdfInput): Promise<Uint8Array> {
   draw(tel, LAYOUT_UNIMED.clinicaTelefone.x, LAYOUT_UNIMED.clinicaTelefone.y, 9, false, 200);
 
   const ufMedico = (data.ufPaciente || "SP").toUpperCase();
-  const medico = `${MEDICO_ATESTADO.nomePdf} - CRM ${MEDICO_ATESTADO.crm} - ${ufMedico}`;
+  const medicoInfo = medicoParaHospital(data.hospitalId);
+  const medico = `${medicoInfo.nomePdf} - CRM ${formatarCrmMedico(medicoInfo, ufMedico)}`;
   wipe(180, 68, 240, 16);
   drawCentered(medico, LAYOUT_UNIMED.medico.y, LAYOUT_UNIMED.medico.size, true, LAYOUT_UNIMED.medico.maxW);
 
@@ -607,6 +609,22 @@ async function buildOutrosPdf(data: AtestadoPdfInput, hospital: Hospital): Promi
   const local = [cidade, uf].filter(Boolean).join(" - ") || "Brasil";
   const dataEmissao = formatarDataExtenso(data.dataInicio);
   draw(`${local}, ${dataEmissao}.`, L.dataLocal.x, L.dataLocal.y, 11, false, 400);
+
+  // Nome/CRM da médica (não-Unimed) — cobre eventual texto do template
+  const medicoInfo = medicoParaHospital(data.hospitalId);
+  if (!isHospitalUnimed(data.hospitalId)) {
+    // Cobre nome/assinatura antigos do template e grava a Dra. Helena
+    page.drawRectangle({
+      x: 60,
+      y: L.medico.y - 50,
+      width: page.getWidth() - 120,
+      height: 90,
+      color: rgb(1, 1, 1),
+      borderWidth: 0,
+    });
+    drawCentered(`${medicoInfo.nomePdf}`, L.medico.y + 8, 10, true, 420);
+    drawCentered(`CRM ${formatarCrmMedico(medicoInfo, uf || "SP")}`, L.medico.y - 8, 9, false, 420);
+  }
 
   if (data.validacaoUrl) {
     await desenharQr(pdf, page, data.validacaoUrl, L.qr.x, L.qr.y, L.qr.size);

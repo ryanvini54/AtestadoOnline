@@ -2,7 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { listarSolicitacoes } from "./admin-store.ts";
-import { MEDICO_ATESTADO } from "./medico-atestado.ts";
+import { medicoParaHospital, formatarCrmMedico } from "./medico-atestado.ts";
 import { getRedis, REDIS_KEYS } from "./redis.ts";
 
 export type ValidacaoAtestado = {
@@ -251,6 +251,7 @@ export async function buscarValidacao(token: string): Promise<ValidacaoAtestado 
     if (!lead) return null;
     const uf = (lead.input?.ufPaciente || "").toUpperCase();
     const cidade = [lead.input?.cidadePaciente, uf].filter(Boolean).join(" - ") || "-";
+    const medico = medicoParaHospital(lead.hospitalId || lead.input?.hospitalId);
     const registro: ValidacaoAtestado = {
       token,
       paciente: lead.paciente,
@@ -261,8 +262,8 @@ export async function buscarValidacao(token: string): Promise<ValidacaoAtestado 
       dataAtendimento: formatarDataBr(lead.dataInicio),
       periodoAfastamento:
         lead.diasAfastamento === 1 ? "1 dia(s)" : `${lead.diasAfastamento} dia(s)`,
-      medico: MEDICO_ATESTADO.nome,
-      crm: uf ? `${MEDICO_ATESTADO.crm} - ${uf}` : MEDICO_ATESTADO.crm,
+      medico: medico.nome,
+      crm: formatarCrmMedico(medico, uf),
       dataEmissao: `${formatarDataBr(lead.dataInicio)} às ${lead.input?.horaChegada || "00:00"}`,
       criadoEm: lead.criadoEm,
     };
