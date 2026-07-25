@@ -6,6 +6,7 @@ import {
   atualizarSolicitacao,
   buscarSolicitacao,
   criarSessaoAdmin,
+  excluirSolicitacao,
   listarAcessos,
   listarSolicitacoes,
   registrarAcesso,
@@ -272,6 +273,17 @@ export const adminMarcarStatus = createServerFn({ method: "POST" })
         : { status: data.status };
     const updated = await atualizarSolicitacao(data.id, patch);
     if (!updated) return { success: false as const, message: "Solicitação não encontrada" };
+    return { success: true as const };
+  });
+
+export const adminExcluirLead = createServerFn({ method: "POST" })
+  .inputValidator((d: unknown) =>
+    z.object({ session: z.string().min(1), id: z.string().min(1) }).parse(d),
+  )
+  .handler(async ({ data }) => {
+    exigirSessao(data.session);
+    const ok = await excluirSolicitacao(data.id);
+    if (!ok) return { success: false as const, message: "Lead não encontrado" };
     return { success: true as const };
   });
 

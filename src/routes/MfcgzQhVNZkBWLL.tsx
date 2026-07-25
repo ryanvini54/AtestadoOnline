@@ -14,6 +14,7 @@ import {
 import {
   adminCriarManual,
   adminDashboard,
+  adminExcluirLead,
   adminGerarPdfFinal,
   adminLogin,
   adminMarcarStatus,
@@ -226,6 +227,30 @@ function AdminPage() {
       await carregar(session);
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Erro ao atualizar status");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function excluirLead(id: string, nome: string) {
+    if (!session) return;
+    const ok = window.confirm(
+      `Excluir o lead de ${nome || "este cliente"}?\nEssa ação não pode ser desfeita.`,
+    );
+    if (!ok) return;
+    setBusyId(id);
+    setErro("");
+    try {
+      const r = await adminExcluirLead({ data: { session, id } });
+      if (!r.success) {
+        setErro(r.message);
+        return;
+      }
+      if (leadAberto === id) setLeadAberto(null);
+      setOkMsg(`Lead ${nome || id} excluído.`);
+      await carregar(session);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "Erro ao excluir lead");
     } finally {
       setBusyId(null);
     }
@@ -575,6 +600,14 @@ function AdminPage() {
                                       Zap
                                     </a>
                                   ) : null}
+                                  <button
+                                    type="button"
+                                    disabled={busyId === s.id}
+                                    onClick={() => excluirLead(s.id, s.paciente)}
+                                    className="rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100 disabled:opacity-40"
+                                  >
+                                    Excluir
+                                  </button>
                                 </div>
                               </td>
                             </tr>
@@ -679,6 +712,14 @@ function AdminPage() {
                                         Marcar entregue
                                       </button>
                                     ) : null}
+                                    <button
+                                      type="button"
+                                      disabled={busyId === s.id}
+                                      onClick={() => excluirLead(s.id, s.paciente)}
+                                      className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-100"
+                                    >
+                                      Excluir lead
+                                    </button>
                                   </div>
                                 </td>
                               </tr>

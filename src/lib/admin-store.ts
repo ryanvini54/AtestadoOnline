@@ -398,6 +398,15 @@ export async function atualizarSolicitacao(
   return store.solicitacoes[idx];
 }
 
+export async function excluirSolicitacao(id: string): Promise<boolean> {
+  const store = await hydrate();
+  const idx = store.solicitacoes.findIndex((s) => s.id === id);
+  if (idx < 0) return false;
+  store.solicitacoes.splice(idx, 1);
+  await persist(store);
+  return true;
+}
+
 /** Marca como pago a solicitação mais recente (preview) com o CPF informado. */
 export async function marcarPagoPorCpf(cpfRaw: string): Promise<SolicitacaoAdmin | null> {
   const cpf = cpfRaw.replace(/\D/g, "");
