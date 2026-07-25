@@ -230,43 +230,88 @@ function buscarLegacyAssinado(token: string): ValidacaoAtestado | null {
   }
 }
 
+/** Corrige médico/CRM de registros antigos conforme o hospital do lead. */
+async function sincronizarMedicoComLead(
+  registro: ValidacaoAtestado,
+): Promise<ValidacaoAtestado> {
+  try {
+    const leads = await listarSolicitacoes();
+    const lead =
+      leads.find((s) => s.tokenValidacao === registro.token) ||
+      leads.find(
+        (s) =>
+          s.cpf === registro.cpf &&
+          s.paciente.trim().toLowerCase() === registro.paciente.trim().toLowerCase(),
+      );
+    if (!lead) return registro;
+
+    const hospitalId = lead.hospitalId || lead.input?.hospitalId;
+    const medico = medicoParaHospital(hospitalId);
+    const uf = (lead.input?.ufPaciente || "").toUpperCase();
+    const crm = formatarCrmMedico(medico, uf);
+    if (registro.medico === medico.nome && registro.crm === crm) return registro;
+
+    const atualizado: ValidacaoAtestado = {
+      ...registro,
+      medico: medico.nome,
+      crm,
+    };
+    // Só persiste tokens curtos (não JWT legado no QR)
+    if (!registro.token.includes(".")) {
+      await persistir(atualizado);
+    }
+    return atualizado;
+  } catch {
+    return registro;
+  }
+}
+
+function registroFromLead(
+  token: string,
+  lead: Awaited<ReturnType<typeof listarSolicitacoes>>[number],
+): ValidacaoAtestado {
+  const uf = (lead.input?.ufPaciente || "").toUpperCase();
+  const cidade = [lead.input?.cidadePaciente, uf].filter(Boolean).join(" - ") || "-";
+  const medico = medicoParaHospital(lead.hospitalId || lead.input?.hospitalId);
+  return {
+    token,
+    paciente: lead.paciente,
+    cpf: lead.cpf,
+    cidade,
+    cid: lead.cid,
+    doenca: lead.doenca,
+    dataAtendimento: formatarDataBr(lead.dataInicio),
+    periodoAfastamento:
+      lead.diasAfastamento === 1 ? "1 dia(s)" : `${lead.diasAfastamento} dia(s)`,
+    medico: medico.nome,
+    crm: formatarCrmMedico(medico, uf),
+    dataEmissao: `${formatarDataBr(lead.dataInicio)} às ${lead.input?.horaChegada || "00:00"}`,
+    criadoEm: lead.criadoEm,
+  };
+}
+
 export async function buscarValidacao(token: string): Promise<ValidacaoAtestado | null> {
   if (!token || token.length < 6) return null;
 
-  // Links antigos (JWT no QR) continuam válidos
+  // Links antigos (JWT no QR) continuam válidos — e médico é corrigido se houver lead
   if (token.includes(".")) {
-    return buscarLegacyAssinado(token);
+    const legacy = buscarLegacyAssinado(token);
+    if (!legacy) return null;
+    return sincronizarMedicoComLead(legacy);
   }
 
   if (!/^[A-Za-z0-9_-]{6,24}$/.test(token)) return null;
 
   const store = await hydrate();
   const direto = store.byToken[token];
-  if (direto) return direto;
+  if (direto) return sincronizarMedicoComLead(direto);
 
   // Fallback: lead no painel admin (mesmo token)
   try {
     const leads = await listarSolicitacoes();
     const lead = leads.find((s) => s.tokenValidacao === token);
     if (!lead) return null;
-    const uf = (lead.input?.ufPaciente || "").toUpperCase();
-    const cidade = [lead.input?.cidadePaciente, uf].filter(Boolean).join(" - ") || "-";
-    const medico = medicoParaHospital(lead.hospitalId || lead.input?.hospitalId);
-    const registro: ValidacaoAtestado = {
-      token,
-      paciente: lead.paciente,
-      cpf: lead.cpf,
-      cidade,
-      cid: lead.cid,
-      doenca: lead.doenca,
-      dataAtendimento: formatarDataBr(lead.dataInicio),
-      periodoAfastamento:
-        lead.diasAfastamento === 1 ? "1 dia(s)" : `${lead.diasAfastamento} dia(s)`,
-      medico: medico.nome,
-      crm: formatarCrmMedico(medico, uf),
-      dataEmissao: `${formatarDataBr(lead.dataInicio)} às ${lead.input?.horaChegada || "00:00"}`,
-      criadoEm: lead.criadoEm,
-    };
+    const registro = registroFromLead(token, lead);
     await persistir(registro);
     return registro;
   } catch {
