@@ -5,17 +5,62 @@ declare global {
   interface Window {
     fbq?: (...args: unknown[]) => void;
     _fbq?: unknown;
+    dataLayer?: unknown[];
+    gtag?: (...args: unknown[]) => void;
   }
 }
 
 const META_PIXEL_ID = "27637643522558360";
+const GOOGLE_ADS_ID = "AW-18353960781";
 
-/** Pixel Meta + script Utmify + captura de UTMs. */
+function carregarGtag() {
+  if (typeof window === "undefined") return;
+  if (window.gtag && document.getElementById("gtag-js")) {
+    window.gtag("config", GOOGLE_ADS_ID);
+    return;
+  }
+
+  window.dataLayer = window.dataLayer || [];
+  window.gtag = function gtag(...args: unknown[]) {
+    window.dataLayer?.push(args);
+  };
+  window.gtag("js", new Date());
+  window.gtag("config", GOOGLE_ADS_ID);
+
+  if (!document.getElementById("gtag-js")) {
+    const el = document.createElement("script");
+    el.id = "gtag-js";
+    el.async = true;
+    el.src = `https://www.googletagmanager.com/gtag/js?id=${GOOGLE_ADS_ID}`;
+    document.head.appendChild(el);
+  }
+}
+
+function carregarUtmifyUtms() {
+  // Script oficial Utmify — captura UTMs do Google Ads / Meta / etc.
+  if (document.getElementById("utmify-utms")) return;
+  const el = document.createElement("script");
+  el.id = "utmify-utms";
+  el.src = "https://cdn.utmify.com.br/scripts/utms/latest.js";
+  el.async = true;
+  el.defer = true;
+  el.setAttribute("data-utmify-prevent-xcod-sck", "");
+  el.setAttribute("data-utmify-prevent-subids", "");
+  (document.head || document.documentElement).appendChild(el);
+}
+
+/** Pixel Meta + Google Ads + scripts Utmify + captura de UTMs. */
 export function TrackingPixels() {
   useEffect(() => {
     capturarUtmsDaUrl();
 
     if (typeof window === "undefined") return;
+
+    // Google Ads (gtag)
+    carregarGtag();
+    window.gtag?.("event", "page_view");
+
+    // Meta Pixel
     if (!window.fbq) {
       const f = window;
       const b = document;
@@ -39,6 +84,9 @@ export function TrackingPixels() {
     }
     window.fbq?.("init", META_PIXEL_ID);
     window.fbq?.("track", "PageView");
+
+    // Utmify — UTMs (Google Ads + demais fontes)
+    carregarUtmifyUtms();
 
     // Pixel Utmify (tipo Meta — código do painel "pixel meta" / BM 01)
     if (!document.getElementById("utmify-pixel")) {
@@ -75,4 +123,51 @@ export function trackMetaEvent(
   } catch {
     /* silencioso */
   }
+}
+
+/** Eventos Google Ads (gtag) — espelha Meta para Remarketing / conversões. */
+export function trackGoogleEvent(
+  event: "begin_checkout" | "purchase" | "add_payment_info",
+  params?: { value?: number; currency?: string; transaction_id?: string },
+) {
+  try {
+    if (typeof window === "undefined" || !window.gtag) return;
+    const payload: Record<string, unknown> = {
+      send_to: GOOGLE_ADS_ID,
+      currency: params?.currency || "BRL",
+    };
+    if (typeof params?.value === "number") payload.value = params.value;
+    if (params?.transaction_id) payload.transaction_id = params.transaction_id;
+
+    window.gtag("event", event, payload);
+
+    // Conversão Google Ads (conta AW) no pagamento
+    if (event === "purchase") {
+      window.gtag("event", "conversion", {
+        send_to: GOOGLE_ADS_ID,
+        value: params?.value,
+        currency: params?.currency || "BRL",
+        transaction_id: params?.transaction_id,
+      });
+    }
+  } catch {
+    /* silencioso */
+  }
+}
+
+/** Dispara Meta + Google juntos (checkout / compra). */
+export function trackCheckoutEvent(
+  event: "InitiateCheckout" | "Purchase",
+  params?: { value?: number; currency?: string; content_name?: string; transaction_id?: string },
+) {
+  trackMetaEvent(event, {
+    value: params?.value,
+    currency: params?.currency || "BRL",
+    content_name: params?.content_name || "Atestado Médico",
+  });
+  trackGoogleEvent(event === "Purchase" ? "purchase" : "begin_checkout", {
+    value: params?.value,
+    currency: params?.currency || "BRL",
+    transaction_id: params?.transaction_id,
+  });
 }

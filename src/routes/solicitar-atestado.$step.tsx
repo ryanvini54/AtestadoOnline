@@ -41,7 +41,7 @@ import {
 } from "@/lib/pagamento-pix";
 import { criarPagamentoPix, consultarPagamentoPix, baixarPdfAposPagamento } from "@/lib/pagamento.functions";
 import { carregarUtms, capturarUtmsDaUrl } from "@/lib/utm";
-import { trackMetaEvent } from "@/lib/tracking-pixels";
+import { trackCheckoutEvent } from "@/lib/tracking-pixels";
 import { calcularTotalPedido, formatarPreco, labelDias, ORDER_BUMP_PACOTE3, ORDER_BUMP_QR, PLANOS_DIAS, precoPorDias } from "@/lib/precos-atestado";
 import { pdfDataUrlToPreviewImage } from "@/lib/pdf-preview-image";
 import {
@@ -627,10 +627,11 @@ function Page() {
       setPixQrImage(r.qrImage || null);
       setPixStatus("pending");
       pixPaidFired.current = false;
-      trackMetaEvent("InitiateCheckout", {
+      trackCheckoutEvent("InitiateCheckout", {
         value: r.amount,
         currency: "BRL",
         content_name: "Atestado Médico",
+        transaction_id: r.orderId,
       });
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Não foi possível gerar o Pix.";
@@ -657,10 +658,11 @@ function Page() {
           setPixStatus("paid");
           if (!pixPaidFired.current) {
             pixPaidFired.current = true;
-            trackMetaEvent("Purchase", {
+            trackCheckoutEvent("Purchase", {
               value: r.amount,
               currency: "BRL",
               content_name: "Atestado Médico",
+              transaction_id: pixOrderId,
             });
           }
           if (step === 9) goToStep(10);
