@@ -28,8 +28,17 @@ export type UtmifyOrderInput = {
   userCommissionInCents: number;
 };
 
-function apiToken(): string | undefined {
-  return readEnv("UTMIFY_API_TOKEN") || readEnv("UTMIFY_TOKEN");
+/**
+ * Tokens Utmify — pode ter 2 contas (ex.: Meta + Google Ads).
+ * UTMIFY_API_TOKEN / UTMIFY_TOKEN = principal (Meta)
+ * UTMIFY_API_TOKEN_GOOGLE / UTMIFY_API_TOKEN_2 = segunda (Google Ads)
+ */
+function apiTokens(): string[] {
+  const tokens = [
+    readEnv("UTMIFY_API_TOKEN") || readEnv("UTMIFY_TOKEN"),
+    readEnv("UTMIFY_API_TOKEN_GOOGLE") || readEnv("UTMIFY_API_TOKEN_2"),
+  ].filter((t): t is string => Boolean(t && t.trim()));
+  return [...new Set(tokens.map((t) => t.trim()))];
 }
 
 /** Formata Date/ISO para o padrão UTC da Utmify. */
@@ -41,13 +50,7 @@ export function toUtmifyUtc(isoOrDate: string | Date): string {
   return d.toISOString().replace("T", " ").slice(0, 19);
 }
 
-export async function enviarPedidoUtmify(input: UtmifyOrderInput): Promise<void> {
-  const token = apiToken();
-  if (!token) {
-    console.error("[utmify] token ausente — pedido não enviado");
-    return;
-  }
-
+async function enviarParaToken(token: string, input: UtmifyOrderInput, label: string): Promise<void> {
   const body = {
     orderId: input.orderId,
     platform: "MeuAtestado",
@@ -100,10 +103,23 @@ export async function enviarPedidoUtmify(input: UtmifyOrderInput): Promise<void>
     });
     const text = await res.text();
     if (!res.ok) {
-      console.error("[utmify] falha", res.status, text.slice(0, 500));
-      return;
+      console.error(`[utmify:${label}] falha`, res.status, text.slice(0, 500));
     }
   } catch (err) {
-    console.error("[utmify] erro de rede", err);
+    console.error(`[utmify:${label}] erro de rede`, err);
   }
+}
+
+/** Envia o pedido para todas as contas Utmify configuradas (Meta + Google). */
+export async function enviarPedidoUtmify(input: UtmifyOrderInput): Promise<void> {
+  const tokens = apiTokens();
+  if (tokens.length === 0) {
+    console.error("[utmify] token ausente — pedido não enviado");
+    return;
+  }
+
+  const labels = ["meta", "google"];
+  await Promise.all(
+    tokens.map((token, i) => enviarParaToken(token, input, labels[i] || `tok${i + 1}`)),
+  );
 }
