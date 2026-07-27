@@ -1302,7 +1302,7 @@ function Page() {
                 {!pixEmv ? (
                   <button
                     type="button"
-                    className="btn-proximo"
+                    className="btn-proximo js-utmify-checkout"
                     style={{ width: "100%", marginBottom: "1rem" }}
                     disabled={pixLoading || !form.aceitaCienteMedico}
                     onClick={() => void gerarPix()}
@@ -1376,7 +1376,7 @@ function Page() {
                 </button>
                 <button
                   type="button"
-                  className="btn-proximo"
+                  className="btn-proximo js-utmify-checkout"
                   disabled={!form.aceitaCienteMedico || (!pixEmv && !pixLoading)}
                   onClick={() => {
                     if (!pixEmv) void gerarPix();
