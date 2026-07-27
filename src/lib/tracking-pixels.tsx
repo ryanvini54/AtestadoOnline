@@ -12,6 +12,8 @@ declare global {
 
 const META_PIXEL_ID = "27637643522558360";
 const GOOGLE_ADS_ID = "AW-18353960781";
+/** Conversão Google Ads — "Enviar formulário de lead" */
+const GOOGLE_ADS_LEAD_SEND_TO = "AW-18353960781/EMu9CIfmw9ccEM3u7K9E";
 
 function carregarGtag() {
   if (typeof window === "undefined") return;
@@ -150,6 +152,20 @@ export function trackGoogleEvent(
         transaction_id: params?.transaction_id,
       });
     }
+  } catch {
+    /* silencioso */
+  }
+}
+
+/** Conversão Google Ads: envio do formulário de lead. */
+export function trackGoogleLeadConversion() {
+  try {
+    if (typeof window === "undefined" || !window.gtag) return;
+    window.gtag("event", "conversion", {
+      send_to: GOOGLE_ADS_LEAD_SEND_TO,
+      value: 1.0,
+      currency: "BRL",
+    });
   } catch {
     /* silencioso */
   }

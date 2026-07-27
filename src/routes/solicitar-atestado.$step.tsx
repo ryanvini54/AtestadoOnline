@@ -41,7 +41,7 @@ import {
 } from "@/lib/pagamento-pix";
 import { criarPagamentoPix, consultarPagamentoPix, baixarPdfAposPagamento } from "@/lib/pagamento.functions";
 import { carregarUtms, capturarUtmsDaUrl } from "@/lib/utm";
-import { trackCheckoutEvent } from "@/lib/tracking-pixels";
+import { trackCheckoutEvent, trackGoogleLeadConversion } from "@/lib/tracking-pixels";
 import { calcularTotalPedido, formatarPreco, labelDias, ORDER_BUMP_PACOTE3, ORDER_BUMP_QR, PLANOS_DIAS, precoPorDias } from "@/lib/precos-atestado";
 import { pdfDataUrlToPreviewImage } from "@/lib/pdf-preview-image";
 import {
@@ -510,6 +510,7 @@ function Page() {
           hospitalId: form.hospitalId,
         },
       }).catch(() => {});
+      trackGoogleLeadConversion();
       goToStep(4);
       return;
     }
