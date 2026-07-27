@@ -610,23 +610,14 @@ async function buildOutrosPdf(data: AtestadoPdfInput, hospital: Hospital): Promi
   const dataEmissao = formatarDataExtenso(data.dataInicio);
   draw(`${local}, ${dataEmissao}.`, L.dataLocal.x, L.dataLocal.y, 11, false, 400);
 
-  // Nome/CRM da médica (não-Unimed) — wipe estreito só na linha do nome do template
+  // Nome/CRM — sem wipe branco (ele cobria "Assinatura do Médico" do template).
+  // Desenha ACIMA do rótulo de assinatura do PDF modelo.
   const medicoInfo = medicoParaHospital(data.hospitalId);
   if (!isHospitalUnimed(data.hospitalId)) {
-    const nomeY = L.medico.y;
-    const crmY = L.medico.y - 14;
-    page.drawRectangle({
-      x: 90,
-      y: crmY - 2,
-      width: page.getWidth() - 180,
-      height: nomeY - crmY + 16,
-      color: rgb(1, 1, 1),
-      borderWidth: 0,
-    });
+    const nomeY = L.medico.y + 22;
+    const crmY = L.medico.y + 8;
     drawCentered(`${medicoInfo.nomePdf}`, nomeY, 10, true, 420);
     drawCentered(`CRM ${formatarCrmMedico(medicoInfo, uf || "SP")}`, crmY, 9, false, 420);
-    // Garante data/local acima (wipe antigo cobria essa linha)
-    draw(`${local}, ${dataEmissao}.`, L.dataLocal.x, L.dataLocal.y, 11, false, 400);
   }
 
   if (data.validacaoUrl) {
