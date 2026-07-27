@@ -16,6 +16,7 @@ import "@fontsource/plus-jakarta-sans/600.css";
 import "@fontsource/plus-jakarta-sans/700.css";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { TrackingPixels } from "../lib/tracking-pixels";
+import { WhatsAppFloatingButton } from "../components/WhatsAppFloatingButton";
 
 function NotFoundComponent() {
   return (
@@ -133,6 +134,7 @@ function RootComponent() {
     <QueryClientProvider client={queryClient}>
       <TrackingPixels />
       <Outlet />
+      <WhatsAppFloatingButton />
     </QueryClientProvider>
   );
 }
