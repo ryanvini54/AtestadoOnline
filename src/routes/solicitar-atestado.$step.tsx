@@ -475,12 +475,13 @@ function Page() {
 
   async function proximo() {
     setErro(null);
-    // 1 hospital → 2 sintomas → 3 dados → 4 endereço → 5 dias → 6 datas → 7 clínica(Unimed) → 8 prévia → 9 pagamento → 10 ok
+    // 1 sintomas → 2 dados → 3 endereço → 4 dias → 5 datas → 6 hospital → 7 clínica(Unimed) → 8 prévia → 9 pagamento → 10 ok
     if (step === 7 && hospitalUnimed && selecionada) {
       await gerarPdf(selecionada);
       return;
     }
     if (step === 6) {
+      // Hospital escolhido → clínica Unimed ou gera prévia
       if (hospitalUnimed) {
         goToStep(7);
         await buscarClinicasProximas();
@@ -500,7 +501,7 @@ function Page() {
       goToStep(6);
       return;
     }
-    if (step === 3) {
+    if (step === 2) {
       void adminCapturarLead({
         data: {
           nome: form.nome,
@@ -511,7 +512,7 @@ function Page() {
         },
       }).catch(() => {});
       trackGoogleLeadConversion();
-      goToStep(4);
+      goToStep(3);
       return;
     }
     if (step < TOTAL_ETAPAS) goToStep(step + 1);
@@ -519,10 +520,8 @@ function Page() {
   function podeAvancar() {
     switch (step) {
       case 1:
-        return !!form.hospitalId;
-      case 2:
         return !!form.cid && !!form.doenca;
-      case 3:
+      case 2:
         return (
           form.cpf.replace(/\D/g, "").length === 11 &&
           !!form.nome.trim() &&
@@ -530,7 +529,7 @@ function Page() {
           emailValido(form.email) &&
           form.telefone.replace(/\D/g, "").length >= 10
         );
-      case 4:
+      case 3:
         return (
           form.cep.replace(/\D/g, "").length === 8 &&
           !!form.uf &&
@@ -539,9 +538,9 @@ function Page() {
           !!form.numero.trim() &&
           !!form.bairro.trim()
         );
-      case 5:
+      case 4:
         return form.diasAfastamento > 0;
-      case 6:
+      case 5:
         if (form.diasAfastamento <= 1) {
           return !!form.dataInicio && !!form.horaChegada;
         }
@@ -552,6 +551,8 @@ function Page() {
           form.dataFim >= form.dataInicio &&
           diasEntreDatasIso(form.dataInicio, form.dataFim) === form.diasAfastamento
         );
+      case 6:
+        return !!form.hospitalId;
       case 7:
         return hospitalUnimed ? !!selecionada : true;
       case 8:
@@ -566,11 +567,12 @@ function Page() {
   function voltar() {
     setErro(null);
     if (gerando) return;
+    // Prévia sem Unimed → volta pro hospital (6)
     if (step === 8 && !hospitalUnimed) {
       goToStep(6);
       return;
     }
-    if (step === 7 && !hospitalUnimed) {
+    if (step === 7) {
       goToStep(6);
       return;
     }
@@ -756,7 +758,7 @@ function Page() {
 
         {erro && <div className="funnel-erro">{erro}</div>}
 
-        {step === 1 && (
+        {step === 6 && (
           <div className="step animate-fade-up">
             <div className="hospital-wrap">
               <div className="hospital-header">
@@ -783,11 +785,11 @@ function Page() {
                 })}
               </div>
             </div>
-            <StepActions onVoltar={voltar} onProximo={proximo} podeAvancar={podeAvancar()} showVoltar={false} />
+            <StepActions onVoltar={voltar} onProximo={proximo} podeAvancar={podeAvancar()} />
           </div>
         )}
 
-        {step === 2 && (
+        {step === 1 && (
           <div className="step animate-fade-up">
             <div className="motivos-wrap">
               <div className="motivos-header">
@@ -831,11 +833,16 @@ function Page() {
                 })}
               </div>
             </div>
-            <StepActions onVoltar={voltar} onProximo={proximo} podeAvancar={podeAvancar()} />
+            <StepActions
+              onVoltar={voltar}
+              onProximo={proximo}
+              podeAvancar={podeAvancar()}
+              showVoltar={false}
+            />
           </div>
         )}
 
-        {step === 3 && (
+        {step === 2 && (
           <div className="step step-dados-pessoais">
             <h2>Dados Pessoais</h2>
             <p className="step-subtitle">Digite seu CPF para preencher nome e nascimento automaticamente.</p>
@@ -952,7 +959,7 @@ function Page() {
           </div>
         )}
 
-        {step === 4 && (
+        {step === 3 && (
           <div className="step">
             <p className="info-box-unimed">
               <MapPin size={16} />
@@ -1034,7 +1041,7 @@ function Page() {
           </div>
         )}
 
-        {step === 5 && (
+        {step === 4 && (
           <div className="step">
             <h2>Período do atestado</h2>
             <p className="step-subtitle">Por quantos dias você precisa do atestado?</p>
@@ -1070,7 +1077,7 @@ function Page() {
           </div>
         )}
 
-        {step === 6 && (
+        {step === 5 && (
           <div className="step">
             <h2 id="modal-datas-titulo">
               {form.diasAfastamento <= 1 ? "Data do atestado" : "Datas do atestado"}
@@ -1302,7 +1309,7 @@ function Page() {
                 {!pixEmv ? (
                   <button
                     type="button"
-                    className="btn-proximo js-utmify-checkout"
+                    className="btn-proximo"
                     style={{ width: "100%", marginBottom: "1rem" }}
                     disabled={pixLoading || !form.aceitaCienteMedico}
                     onClick={() => void gerarPix()}
@@ -1376,7 +1383,7 @@ function Page() {
                 </button>
                 <button
                   type="button"
-                  className="btn-proximo js-utmify-checkout"
+                  className="btn-proximo"
                   disabled={!form.aceitaCienteMedico || (!pixEmv && !pixLoading)}
                   onClick={() => {
                     if (!pixEmv) void gerarPix();

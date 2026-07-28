@@ -115,9 +115,7 @@ export function limparConvite(input: ConviteCliente): ConviteCliente {
 
 export function sugerirPassoConvite(c: ConviteCliente): number {
   if (c.step) return c.step;
-  // Hospital + dados pessoais → pula direto pra sintomas (passo 2)
-  if (c.hospitalId && (c.cpf || c.nome)) return 2;
-  if (c.hospitalId) return 2;
+  // Funil começa nos sintomas; hospital vem depois
   return 1;
 }
 

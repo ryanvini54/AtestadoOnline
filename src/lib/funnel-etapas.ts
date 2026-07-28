@@ -3,12 +3,12 @@ export const ETAPAS_FUNIL: Record<
   number,
   { titulo: string; descricao: string }
 > = {
-  1: { titulo: "Hospital", descricao: "Seleção do hospital / unidade" },
-  2: { titulo: "Sintomas", descricao: "Motivo de saúde e CID" },
-  3: { titulo: "Dados pessoais", descricao: "Nome, CPF, telefone e e-mail" },
-  4: { titulo: "Endereço", descricao: "CEP e endereço do paciente" },
-  5: { titulo: "Dias de afastamento", descricao: "Quantidade de dias e preço" },
-  6: { titulo: "Datas", descricao: "Período e horário da consulta" },
+  1: { titulo: "Sintomas", descricao: "Motivo de saúde e CID" },
+  2: { titulo: "Dados pessoais", descricao: "Nome, CPF, telefone e e-mail" },
+  3: { titulo: "Endereço", descricao: "CEP e endereço do paciente" },
+  4: { titulo: "Dias de afastamento", descricao: "Quantidade de dias e preço" },
+  5: { titulo: "Datas", descricao: "Período e horário da consulta" },
+  6: { titulo: "Hospital", descricao: "Seleção do hospital / unidade" },
   7: { titulo: "Clínica Unimed", descricao: "Escolha da unidade Unimed" },
   8: { titulo: "Prévia do atestado", descricao: "PDF com marca d'água" },
   9: { titulo: "Pagamento", descricao: "Pix e order bumps" },

@@ -618,7 +618,7 @@ function AdminDashboard() {
             <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="mb-3">
                 <h2 className="text-sm font-bold text-slate-900">Triagem do funil</h2>
-                <p className="text-xs text-slate-500">Acessos por etapa (hospital → pagamento)</p>
+                <p className="text-xs text-slate-500">Acessos por etapa (sintomas → pagamento)</p>
               </div>
               <div className="h-56 w-full">
                 <ResponsiveContainer width="100%" height="100%">
