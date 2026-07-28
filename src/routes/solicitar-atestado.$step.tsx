@@ -175,7 +175,7 @@ function Page() {
   const hospital = getHospitalById(form.hospitalId);
   const hospitalUnimed = isHospitalUnimed(form.hospitalId);
   const temaFunil = hospital?.tema ?? "green";
-  const logoFunil = hospital?.logoPath ?? "/hospitals/unimed.png";
+  const logoFunil = hospital?.logoPath;
   const logoAlt = hospital?.name ?? "Atestado";
 
   const upd = <K extends keyof FormData>(k: K, v: FormData[K]) =>
@@ -744,15 +744,17 @@ function Page() {
         </div>
       )}
       <div className="funnel-page-inner">
-      <div className="funnel-logo-wrap">
-        <img
-          src={logoFunil}
-          alt={logoAlt}
-          className={`funnel-logo${hospital?.logoQuadrada ? " funnel-logo-quadrada" : ""}`}
-          width={hospital?.logoQuadrada ? 120 : 220}
-          height={hospital?.logoQuadrada ? 96 : 56}
-        />
-      </div>
+      {logoFunil ? (
+        <div className="funnel-logo-wrap">
+          <img
+            src={logoFunil}
+            alt={logoAlt}
+            className={`funnel-logo${hospital?.logoQuadrada ? " funnel-logo-quadrada" : ""}`}
+            width={hospital?.logoQuadrada ? 120 : 220}
+            height={hospital?.logoQuadrada ? 96 : 56}
+          />
+        </div>
+      ) : null}
       <form className="formulario" onSubmit={(e) => e.preventDefault()}>
         <h1 className="sr-only">Solicitar Atestado Médico Online — Atestado Fácil</h1>
 
