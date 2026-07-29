@@ -228,11 +228,14 @@
   padding: 0.7rem 0.85rem;
   border: 1px solid #cbd5e1;
   border-radius: 8px;
-  font-size: 0.9375rem;
+  font-size: 16px; /* iOS: <16px causa zoom no focus */
   color: #0f172a;
   background: #fff;
   outline: none;
   transition: border-color 0.15s, box-shadow 0.15s;
+  touch-action: manipulation;
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 .step input:focus,
