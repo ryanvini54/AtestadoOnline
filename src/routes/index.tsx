@@ -1,9 +1,9 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
-/** Domínio raiz não serve landing — redireciona para o Google. */
+/** Envia a página inicial para a página pública da oferta. */
 export const Route = createFileRoute("/")({
   beforeLoad: () => {
-    throw redirect({ href: "https://www.google.com/" });
+    throw redirect({ to: "/solicitar-atestado/$step", params: { step: "1" } });
   },
   component: () => null,
 });
