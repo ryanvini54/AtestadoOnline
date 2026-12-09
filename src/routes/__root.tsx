@@ -38,14 +38,14 @@ function NotFoundComponent() {
   );
 }
 
-function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
+function ErrorComponent({ error, reset }: { error: unknown; reset: () => void }) {
   console.error(error);
   const router = useRouter();
   useEffect(() => {
     reportLovableError(error, { boundary: "tanstack_root_error_component" });
   }, [error]);
   useEffect(() => {
-    const msg = error?.message || "";
+    const msg = error instanceof Error ? error.message : String(error ?? "");
     if (
       !/Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i.test(
         msg,

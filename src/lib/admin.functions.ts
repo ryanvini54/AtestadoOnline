@@ -40,7 +40,7 @@ function bytesToDataUrl(bytes: Uint8Array) {
 }
 
 export const adminLogin = createServerFn({ method: "POST" })
-  .inputValidator((d: unknown) => z.object({ senha: z.string().min(1) }).parse(d))
+  .validator((d: unknown) => z.object({ senha: z.string().min(1) }).parse(d))
   .handler(async ({ data }) => {
     if (!verificarSenhaAdmin(data.senha)) {
       return { success: false as const, message: "Senha incorreta" };
@@ -49,7 +49,7 @@ export const adminLogin = createServerFn({ method: "POST" })
   });
 
 export const adminDashboard = createServerFn({ method: "POST" })
-  .inputValidator((d: unknown) => z.object({ session: z.string().min(1) }).parse(d))
+  .validator((d: unknown) => z.object({ session: z.string().min(1) }).parse(d))
   .handler(async ({ data }) => {
     if (!validarSessaoAdmin(data.session)) {
       return {
@@ -215,7 +215,7 @@ export const adminDashboard = createServerFn({ method: "POST" })
   });
 
 export const adminGerarPdfFinal = createServerFn({ method: "POST" })
-  .inputValidator((d: unknown) =>
+  .validator((d: unknown) =>
     z
       .object({
         session: z.string().min(1),
@@ -266,7 +266,7 @@ export const adminGerarPdfFinal = createServerFn({ method: "POST" })
   });
 
 export const adminMarcarStatus = createServerFn({ method: "POST" })
-  .inputValidator((d: unknown) =>
+  .validator((d: unknown) =>
     z
       .object({
         session: z.string().min(1),
@@ -287,7 +287,7 @@ export const adminMarcarStatus = createServerFn({ method: "POST" })
   });
 
 export const adminExcluirLead = createServerFn({ method: "POST" })
-  .inputValidator((d: unknown) =>
+  .validator((d: unknown) =>
     z.object({ session: z.string().min(1), id: z.string().min(1) }).parse(d),
   )
   .handler(async ({ data }) => {
@@ -298,7 +298,7 @@ export const adminExcluirLead = createServerFn({ method: "POST" })
   });
 
 export const adminRegistrarAcesso = createServerFn({ method: "POST" })
-  .inputValidator((d: unknown) =>
+  .validator((d: unknown) =>
     z
       .object({
         path: z.string().min(1).max(200),
@@ -320,7 +320,7 @@ export const adminRegistrarAcesso = createServerFn({ method: "POST" })
   });
 
 export const adminCapturarLead = createServerFn({ method: "POST" })
-  .inputValidator((d: unknown) =>
+  .validator((d: unknown) =>
     z
       .object({
         nome: z.string().min(1),
@@ -392,7 +392,7 @@ const manualSchema = z.object({
 });
 
 export const adminCriarManual = createServerFn({ method: "POST" })
-  .inputValidator((d: unknown) => manualSchema.parse(d))
+  .validator((d: unknown) => manualSchema.parse(d))
   .handler(async ({ data }) => {
     exigirSessao(data.session);
     const hospital = getHospitalById(data.hospitalId);

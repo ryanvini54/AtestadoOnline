@@ -83,7 +83,7 @@ function clientSafeError(err: unknown): string {
 }
 
 export const criarPagamentoPix = createServerFn({ method: "POST" })
-  .inputValidator((d: unknown) =>
+  .validator((d: unknown) =>
     z
       .object({
         nome: z.string().min(2),
@@ -200,7 +200,7 @@ export const criarPagamentoPix = createServerFn({ method: "POST" })
   });
 
 export const consultarPagamentoPix = createServerFn({ method: "POST" })
-  .inputValidator((d: unknown) => z.object({ orderId: z.string().min(1) }).parse(d))
+  .validator((d: unknown) => z.object({ orderId: z.string().min(1) }).parse(d))
   .handler(async ({ data }) => {
     try {
       const reg = await buscarPagamentoPorOrder(data.orderId);
@@ -286,7 +286,7 @@ function bytesToDataUrl(bytes: Uint8Array) {
 
 /** PDF final sem marca d'água — só se o Pix do pedido estiver pago. */
 export const baixarPdfAposPagamento = createServerFn({ method: "POST" })
-  .inputValidator((d: unknown) =>
+  .validator((d: unknown) =>
     z
       .object({
         orderId: z.string().min(1),

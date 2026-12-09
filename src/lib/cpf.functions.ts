@@ -24,7 +24,7 @@ type ApiCpfResponse = {
 };
 
 export const consultarCpf = createServerFn({ method: "POST" })
-  .inputValidator((d: unknown) => schema.parse(d))
+  .validator((d: unknown) => schema.parse(d))
   .handler(async ({ data }) => {
     const apiKey = process.env.APICPF_API_KEY;
     if (!apiKey) throw new Error("APICPF_API_KEY não configurada");

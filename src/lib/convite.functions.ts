@@ -27,7 +27,7 @@ const conviteFields = z.object({
 });
 
 export const adminSalvarConvite = createServerFn({ method: "POST" })
-  .inputValidator((d: unknown) =>
+  .validator((d: unknown) =>
     z
       .object({
         session: z.string().min(1),
@@ -52,7 +52,7 @@ export const adminSalvarConvite = createServerFn({ method: "POST" })
   });
 
 export const adminListarConvites = createServerFn({ method: "POST" })
-  .inputValidator((d: unknown) => z.object({ session: z.string().min(1) }).parse(d))
+  .validator((d: unknown) => z.object({ session: z.string().min(1) }).parse(d))
   .handler(async ({ data }) => {
     if (!validarSessaoAdmin(data.session)) {
       return { success: false as const, message: "Sessão admin inválida ou expirada" };
@@ -62,7 +62,7 @@ export const adminListarConvites = createServerFn({ method: "POST" })
   });
 
 export const obterConviteSlug = createServerFn({ method: "GET" })
-  .inputValidator((d: unknown) => z.object({ slug: z.string().min(1).max(64) }).parse(d))
+  .validator((d: unknown) => z.object({ slug: z.string().min(1).max(64) }).parse(d))
   .handler(async ({ data }) => {
     const rec = await buscarConviteSlug(data.slug);
     if (!rec) {

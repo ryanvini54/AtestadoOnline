@@ -74,7 +74,7 @@ function origemPublica() {
 }
 
 export const gerarPreview = createServerFn({ method: "POST" })
-  .inputValidator((d: unknown) => schema.parse(d))
+  .validator((d: unknown) => schema.parse(d))
   .handler(async ({ data }) => {
     const dias = data.diasAfastamento || 1;
     const uf = (data.ufPaciente || "").toUpperCase();
@@ -128,7 +128,7 @@ export const gerarPreview = createServerFn({ method: "POST" })
   });
 
 export const obterValidacao = createServerFn({ method: "GET" })
-  .inputValidator((d: unknown) => z.object({ token: z.string().min(1) }).parse(d))
+  .validator((d: unknown) => z.object({ token: z.string().min(1) }).parse(d))
   .handler(async ({ data }) => {
     const registro = await buscarValidacao(data.token);
     if (!registro) return { success: false as const, message: "Atestado não encontrado" };

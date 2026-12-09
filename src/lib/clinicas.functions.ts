@@ -65,7 +65,7 @@ function hasType(component: { types?: string[] }, type: string) {
 }
 
 export const buscarClinicas = createServerFn({ method: "POST" })
-  .inputValidator((d: unknown) => inputSchema.parse(d))
+  .validator((d: unknown) => inputSchema.parse(d))
   .handler(async ({ data }) => {
     const apiKey = process.env.GOOGLE_MAPS_API_KEY;
     if (!apiKey) throw new Error("GOOGLE_MAPS_API_KEY não configurada");
