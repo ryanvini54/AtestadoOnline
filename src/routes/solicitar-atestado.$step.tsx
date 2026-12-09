@@ -54,6 +54,10 @@ import {
 import { aplicarConviteNoForm, decodificarConvite } from "@/lib/funnel-invite";
 
 const TIPO_ATESTADO_PADRAO = "Atestado para Trabalho";
+const URL_OFERTA_PUBLICA = "https://www.meuatestado.co/solicitar-atestado/1";
+const TITULO_OFERTA_PUBLICA = "Atestado Médico Online com Avaliação Médica | Meu Atestado";
+const DESCRICAO_OFERTA_PUBLICA =
+  "Solicite atendimento médico online para avaliação individual. A emissão do atestado depende da análise do profissional e não é garantida.";
 
 export const Route = createFileRoute("/solicitar-atestado/$step")({
   validateSearch: (search: Record<string, unknown>): { i?: string } => {
@@ -61,16 +65,34 @@ export const Route = createFileRoute("/solicitar-atestado/$step")({
     if (typeof raw === "string" && raw.trim()) return { i: raw.trim() };
     return {};
   },
-  head: () => ({
-    meta: [
-      { title: "Solicitar Atestado — Meu Atestado" },
-      {
-        name: "description",
-        content: "Solicite seu atestado médico online.",
-      },
-      { name: "robots", content: "noindex, nofollow" },
-    ],
-  }),
+  head: ({ params }) => {
+    const paginaOferta = params.step === "1";
+
+    return {
+      meta: [
+        { title: paginaOferta ? TITULO_OFERTA_PUBLICA : "Solicitar Atestado — Meu Atestado" },
+        {
+          name: "description",
+          content: paginaOferta
+            ? DESCRICAO_OFERTA_PUBLICA
+            : "Continue sua solicitação de atendimento médico online.",
+        },
+        { name: "robots", content: paginaOferta ? "index, follow" : "noindex, nofollow" },
+        ...(paginaOferta
+          ? [
+              { property: "og:title", content: TITULO_OFERTA_PUBLICA },
+              { property: "og:description", content: DESCRICAO_OFERTA_PUBLICA },
+              { property: "og:type", content: "website" },
+              { property: "og:url", content: URL_OFERTA_PUBLICA },
+              { property: "og:site_name", content: "Meu Atestado" },
+              { property: "og:locale", content: "pt_BR" },
+              { name: "twitter:card", content: "summary" },
+            ]
+          : []),
+      ],
+      links: paginaOferta ? [{ rel: "canonical", href: URL_OFERTA_PUBLICA }] : [],
+    };
+  },
   component: Page,
 });
 
