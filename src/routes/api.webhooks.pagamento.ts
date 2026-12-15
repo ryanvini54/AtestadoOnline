@@ -1,13 +1,29 @@
 import { createFileRoute } from "@tanstack/react-router";
 import type {} from "@tanstack/react-start";
+import { readEnv } from "@/lib/env";
+import { buscarTransacao } from "@/lib/payment-gateway";
 import { marcarPagoPorCpf } from "@/lib/admin-store";
 import {
+  acquirePagamentoConfirmationLock,
   atualizarPagamento,
   buscarPagamentoPorOrder,
   buscarPagamentoPorTxn,
+  releasePagamentoConfirmationLock,
 } from "@/lib/pagamento-store";
 import { enviarPedidoUtmify, toUtmifyUtc } from "@/lib/utmify";
-import type { TrackingUtms } from "@/lib/utm";
+import {
+  isVerifiedPaidTransaction,
+  readBoundedWebhookBody,
+  verifyPaymentWebhookSignature,
+  webhookSecretConfigured,
+} from "@/lib/payment-webhook-security";
+
+function jsonResponse(body: Record<string, unknown>, status: number) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
 
 /**
  * Webhook de confirmação PIX.
@@ -17,148 +33,155 @@ export const Route = createFileRoute("/api/webhooks/pagamento")({
   server: {
     handlers: {
       POST: async ({ request }) => {
+        const secret = readEnv("GATEWAY_WEBHOOK_SECRET");
+        if (!webhookSecretConfigured(secret)) {
+          console.error("[webhook/pagamento] GATEWAY_WEBHOOK_SECRET ausente ou fraca");
+          return jsonResponse({ ok: false }, 503);
+        }
+
+        const contentLength = Number(request.headers.get("content-length") || 0);
+        if (contentLength > 1_000_000) return jsonResponse({ ok: false }, 413);
+        const body = await readBoundedWebhookBody(request, 1_000_000, "[webhook/pagamento]");
+        if (!body) return jsonResponse({ ok: false }, 413);
+        if (
+          !verifyPaymentWebhookSignature(body, request.headers.get("x-webhook-signature"), secret)
+        ) {
+          return jsonResponse({ ok: false }, 401);
+        }
+
+        let payload: {
+          id?: string;
+          type?: string;
+          data?: Record<string, unknown>;
+        };
         try {
-          const raw = await request.text();
-          let payload: {
-            id?: string;
-            type?: string;
-            created_at?: string;
-            data?: Record<string, unknown>;
-          };
+          const parsed = JSON.parse(
+            new TextDecoder("utf-8", { fatal: true }).decode(body),
+          ) as unknown;
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            return jsonResponse({ ok: false }, 400);
+          }
+          payload = parsed as typeof payload;
+        } catch {
+          return jsonResponse({ ok: false }, 400);
+        }
+
+        const data = payload.data;
+        if (!data || typeof data !== "object" || Array.isArray(data)) {
+          return jsonResponse({ ok: false }, 400);
+        }
+
+        const paidStatuses = ["APPROVED", "PAID", "COMPLETED"];
+        const isPaidEvent =
+          String(payload.type || "") === "pix.in.confirmation" ||
+          paidStatuses.includes(String(data.status || "").toUpperCase()) ||
+          paidStatuses.includes(String(data.internalStatus || "").toUpperCase());
+        if (!isPaidEvent) return jsonResponse({ ok: true, ignored: true }, 200);
+
+        const meta =
+          data.metadata && typeof data.metadata === "object"
+            ? (data.metadata as Record<string, unknown>)
+            : {};
+        const orderId = String(meta.order_id || meta.orderId || "");
+        const eventTransactionIds = [
+          data.transactionId,
+          data.transaction_id,
+          data.id,
+          data.externalId,
+          data.external_id,
+        ]
+          .filter((value): value is string => typeof value === "string")
+          .map((value) => value.trim())
+          .filter(Boolean);
+
+        try {
+          let reg = orderId ? await buscarPagamentoPorOrder(orderId) : null;
+          for (const transactionId of eventTransactionIds) {
+            if (reg) break;
+            reg = await buscarPagamentoPorTxn(transactionId);
+          }
+
+          if (!reg) return jsonResponse({ ok: false, missing: true }, 404);
+          if (
+            !eventTransactionIds.some((id) => id === reg?.transactionId || id === reg?.externalId)
+          ) {
+            return jsonResponse({ ok: false }, 400);
+          }
+          if (reg.status === "paid") return jsonResponse({ ok: true, already: true }, 200);
+
+          const lockToken = await acquirePagamentoConfirmationLock(reg.orderId);
+          if (!lockToken) return jsonResponse({ ok: true, duplicate: true }, 200);
+          const lockedOrderId = reg.orderId;
+
           try {
-            payload = JSON.parse(raw) as typeof payload;
-          } catch {
-            return new Response(JSON.stringify({ ok: false }), {
-              status: 400,
-              headers: { "Content-Type": "application/json" },
+            reg = await buscarPagamentoPorOrder(lockedOrderId);
+            if (!reg) return jsonResponse({ ok: false, missing: true }, 404);
+            if (reg.status === "paid") return jsonResponse({ ok: true, already: true }, 200);
+
+            const remote = await buscarTransacao(reg.transactionId);
+            if (!isVerifiedPaidTransaction(reg.transactionId, reg.amountCents, remote)) {
+              console.error("[webhook/pagamento] status, transação ou valor divergente");
+              return jsonResponse({ ok: false }, 409);
+            }
+
+            const paidAt = remote.paidAt || new Date().toISOString();
+            const fee = remote.feeAmount ?? reg.feeAmount;
+            const net = remote.netAmount ?? Math.max(0, reg.amount - fee);
+            const updated = await atualizarPagamento(reg.orderId, {
+              status: "paid",
+              paidAt,
+              paidAtUtc: toUtmifyUtc(paidAt),
+              feeAmount: fee,
+              netAmount: net,
             });
-          }
+            if (!updated) return jsonResponse({ ok: false, missing: true }, 404);
 
-          const type = String(payload.type || "");
-          const data = (payload.data || {}) as Record<string, unknown>;
-
-          // Aceita confirmação de PIX pago
-          const isPaidEvent =
-            type === "pix.in.confirmation" ||
-            String(data.status || "").toUpperCase() === "APPROVED" ||
-            String(data.internalStatus || "").toLowerCase() === "approved";
-
-          if (!isPaidEvent) {
-            return new Response(JSON.stringify({ ok: true, ignored: true }), {
-              status: 200,
-              headers: { "Content-Type": "application/json" },
-            });
-          }
-
-          const transactionId = String(
-            data.transactionId || data.id || data.externalId || "",
-          );
-          const meta = (data.metadata || {}) as Record<string, unknown>;
-          const orderIdFromMeta = String(meta.order_id || meta.orderId || "");
-
-          let reg =
-            (orderIdFromMeta ? await buscarPagamentoPorOrder(orderIdFromMeta) : null) ||
-            (transactionId ? await buscarPagamentoPorTxn(transactionId) : null);
-
-          if (!reg && transactionId) {
-            // tenta pelo externalId no store scan já feito em buscarPagamentoPorTxn
-            reg = await buscarPagamentoPorTxn(String(data.externalId || ""));
-          }
-
-          if (!reg) {
-            console.error("[webhook/pagamento] pedido não encontrado", {
-              transactionId,
-              orderIdFromMeta,
-            });
-            // 200 para não reprocessar infinitamente
-            return new Response(JSON.stringify({ ok: true, missing: true }), {
-              status: 200,
-              headers: { "Content-Type": "application/json" },
-            });
-          }
-
-          if (reg.status === "paid") {
-            return new Response(JSON.stringify({ ok: true, already: true }), {
-              status: 200,
-              headers: { "Content-Type": "application/json" },
-            });
-          }
-
-          const paidAt = String(
-            data.paymentAt || data.paidAt || payload.created_at || new Date().toISOString(),
-          );
-          const fee = Number(data.totalFee ?? data.feeAmount ?? reg.feeAmount) || 0;
-          const net =
-            Number(data.netAmount ?? reg.netAmount) || Math.max(0, reg.amount - fee);
-
-          // Merge UTMs do metadata do webhook caso o registro esteja sem
-          const tracking: TrackingUtms = {
-            src: reg.tracking.src || (meta.src ? String(meta.src) : null),
-            sck: reg.tracking.sck || (meta.sck ? String(meta.sck) : null),
-            utm_source:
-              reg.tracking.utm_source || (meta.utm_source ? String(meta.utm_source) : null),
-            utm_campaign:
-              reg.tracking.utm_campaign ||
-              (meta.utm_campaign ? String(meta.utm_campaign) : null),
-            utm_medium:
-              reg.tracking.utm_medium || (meta.utm_medium ? String(meta.utm_medium) : null),
-            utm_content:
-              reg.tracking.utm_content ||
-              (meta.utm_content ? String(meta.utm_content) : null),
-            utm_term:
-              reg.tracking.utm_term || (meta.utm_term ? String(meta.utm_term) : null),
-          };
-
-          const updated = await atualizarPagamento(reg.orderId, {
-            status: "paid",
-            paidAt,
-            paidAtUtc: toUtmifyUtc(paidAt),
-            feeAmount: fee,
-            netAmount: net,
-            tracking,
-          });
-
-          const final = updated || { ...reg, status: "paid" as const, tracking, feeAmount: fee, netAmount: net };
-
-          await enviarPedidoUtmify({
-            orderId: final.orderId,
-            status: "paid",
-            createdAtUtc: final.createdAtUtc,
-            approvedDateUtc: toUtmifyUtc(paidAt),
-            customer: {
-              name: final.customer.name,
-              email: final.customer.email,
-              phone: final.customer.phone,
-              document: final.customer.document,
-              ip: final.customer.ip,
-            },
-            products: final.products,
-            tracking: final.tracking,
-            totalPriceInCents: final.amountCents,
-            gatewayFeeInCents: Math.round(fee * 100),
-            userCommissionInCents: Math.round(net * 100),
-          });
-
-          const doc =
-            String(data.customerDocument || final.customer.document || "").replace(/\D/g, "");
-          if (doc.length === 11) {
             try {
-              await marcarPagoPorCpf(doc);
-            } catch (err) {
-              console.error("[webhook/pagamento] marcar admin", err);
+              await enviarPedidoUtmify(
+                {
+                  orderId: updated.orderId,
+                  status: "paid",
+                  createdAtUtc: updated.createdAtUtc,
+                  approvedDateUtc: toUtmifyUtc(paidAt),
+                  customer: {
+                    name: updated.customer.name,
+                    email: updated.customer.email,
+                    phone: updated.customer.phone,
+                    document: updated.customer.document,
+                    ip: updated.customer.ip,
+                  },
+                  products: updated.products,
+                  tracking: updated.tracking,
+                  totalPriceInCents: updated.amountCents,
+                  gatewayFeeInCents: Math.round(fee * 100),
+                  userCommissionInCents: Math.round(net * 100),
+                },
+                updated.analyticsConsent === true,
+              );
+            } catch (error) {
+              console.error("[webhook/pagamento] envio Utmify falhou", error);
+            }
+
+            const document = updated.customer.document.replace(/\D/g, "");
+            if (document.length === 11) {
+              try {
+                await marcarPagoPorCpf(document);
+              } catch (error) {
+                console.error("[webhook/pagamento] marcar admin falhou", error);
+              }
+            }
+
+            return jsonResponse({ ok: true }, 200);
+          } finally {
+            try {
+              await releasePagamentoConfirmationLock(lockedOrderId, lockToken);
+            } catch (error) {
+              console.error("[webhook/pagamento] liberar idempotência falhou", error);
             }
           }
-
-          return new Response(JSON.stringify({ ok: true }), {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-          });
-        } catch (err) {
-          console.error("[webhook/pagamento]", err);
-          return new Response(JSON.stringify({ ok: false }), {
-            status: 500,
-            headers: { "Content-Type": "application/json" },
-          });
+        } catch (error) {
+          console.error("[webhook/pagamento] processamento falhou", error);
+          return jsonResponse({ ok: false }, 503);
         }
       },
     },

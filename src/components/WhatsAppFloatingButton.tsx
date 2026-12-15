@@ -1,6 +1,6 @@
 import { useRouterState } from "@tanstack/react-router";
 
-const WA_NUMERO = "5511914500698";
+const WA_NUMERO = "5561982910554";
 const WA_TEXTO = "vim pelo site e preciso de ajuda";
 
 const WA_HREF = `https://wa.me/${WA_NUMERO}?text=${encodeURIComponent(WA_TEXTO)}`;

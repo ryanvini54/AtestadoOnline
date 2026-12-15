@@ -86,9 +86,7 @@ async function hydrate(): Promise<StoreShape> {
     try {
       const remote = await redis.get<StoreShape>(REDIS_KEYS.validacoes);
       const store =
-        remote && remote.byToken && typeof remote.byToken === "object"
-          ? remote
-          : { byToken: {} };
+        remote && remote.byToken && typeof remote.byToken === "object" ? remote : { byToken: {} };
       g.__meuatestadoValidacoes = store;
       return store;
     } catch (err) {
@@ -141,12 +139,12 @@ function readEnv(key: string): string | undefined {
 }
 
 function secret() {
-  return (
-    readEnv("VALIDACAO_SECRET") ||
-    readEnv("APP_URL") ||
-    readEnv("VITE_APP_URL") ||
-    "dev-only-change-me"
-  );
+  const configured = readEnv("VALIDACAO_SECRET");
+  if (process.env.NODE_ENV === "production") {
+    return configured && Buffer.byteLength(configured, "utf8") >= 32 ? configured : null;
+  }
+
+  return configured || readEnv("APP_URL") || readEnv("VITE_APP_URL") || "dev-only-change-me";
 }
 
 function b64url(buf: Buffer | string) {
@@ -155,11 +153,15 @@ function b64url(buf: Buffer | string) {
 }
 
 function sign(body: string) {
-  return createHmac("sha256", secret()).update(body).digest("base64url");
+  const key = secret();
+  if (!key) return null;
+  return createHmac("sha256", key).update(body).digest("base64url");
 }
 
 function verify(body: string, sig: string) {
-  const expected = Buffer.from(sign(body));
+  const signature = sign(body);
+  if (!signature) return false;
+  const expected = Buffer.from(signature);
   const got = Buffer.from(sig);
   if (expected.length !== got.length) return false;
   return timingSafeEqual(expected, got);
@@ -231,9 +233,7 @@ function buscarLegacyAssinado(token: string): ValidacaoAtestado | null {
 }
 
 /** Corrige médico/CRM de registros antigos conforme o hospital do lead. */
-async function sincronizarMedicoComLead(
-  registro: ValidacaoAtestado,
-): Promise<ValidacaoAtestado> {
+async function sincronizarMedicoComLead(registro: ValidacaoAtestado): Promise<ValidacaoAtestado> {
   try {
     const leads = await listarSolicitacoes();
     const lead =
@@ -281,8 +281,7 @@ function registroFromLead(
     cid: lead.cid,
     doenca: lead.doenca,
     dataAtendimento: formatarDataBr(lead.dataInicio),
-    periodoAfastamento:
-      lead.diasAfastamento === 1 ? "1 dia(s)" : `${lead.diasAfastamento} dia(s)`,
+    periodoAfastamento: lead.diasAfastamento === 1 ? "1 dia(s)" : `${lead.diasAfastamento} dia(s)`,
     medico: medico.nome,
     crm: formatarCrmMedico(medico, uf),
     dataEmissao: `${formatarDataBr(lead.dataInicio)} às ${lead.input?.horaChegada || "00:00"}`,

@@ -3,8 +3,8 @@ export const PIX_PAGAMENTO = {
   chave: "b5182bd1-b63c-47c8-b694-1cacd72637a3",
   nome: "Dra. Julia Strovit",
   banco: "Banco Inter",
-  whatsapp: "5531973397142",
-  whatsappDisplay: "(31) 97339-7142",
+  whatsapp: "5561982910554",
+  whatsappDisplay: "(61) 98291-0554",
 } as const;
 
 export function montarMensagemWhatsAppComprovante(params: {

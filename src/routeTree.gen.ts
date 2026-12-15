@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as MfcgzQhVNZkBWLLRouteImport } from './routes/MfcgzQhVNZkBWLL'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as CSlugRouteImport } from './routes/c.$slug'
+import { Route as PagarCodeRouteImport } from './routes/pagar.$code'
 import { Route as SolicitarAtestadoIndexRouteImport } from './routes/solicitar-atestado.index'
 import { Route as SolicitarAtestadoStepRouteImport } from './routes/solicitar-atestado.$step'
 import { Route as ValidarTokenRouteImport } from './routes/validar.$token'
@@ -37,6 +38,11 @@ const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
 const CSlugRoute = CSlugRouteImport.update({
   id: '/c/$slug',
   path: '/c/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PagarCodeRoute = PagarCodeRouteImport.update({
+  id: '/pagar/$code',
+  path: '/pagar/$code',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SolicitarAtestadoIndexRoute = SolicitarAtestadoIndexRouteImport.update({
@@ -70,6 +76,7 @@ export interface FileRoutesByFullPath {
   '/MfcgzQhVNZkBWLL': typeof MfcgzQhVNZkBWLLRouteWithChildren
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/c/$slug': typeof CSlugRoute
+  '/pagar/$code': typeof PagarCodeRoute
   '/solicitar-atestado/$step': typeof SolicitarAtestadoStepRoute
   '/validar/$token': typeof ValidarTokenRoute
   '/solicitar-atestado/': typeof SolicitarAtestadoIndexRoute
@@ -81,6 +88,7 @@ export interface FileRoutesByTo {
   '/MfcgzQhVNZkBWLL': typeof MfcgzQhVNZkBWLLRouteWithChildren
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/c/$slug': typeof CSlugRoute
+  '/pagar/$code': typeof PagarCodeRoute
   '/solicitar-atestado/$step': typeof SolicitarAtestadoStepRoute
   '/validar/$token': typeof ValidarTokenRoute
   '/solicitar-atestado': typeof SolicitarAtestadoIndexRoute
@@ -93,6 +101,7 @@ export interface FileRoutesById {
   '/MfcgzQhVNZkBWLL': typeof MfcgzQhVNZkBWLLRouteWithChildren
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/c/$slug': typeof CSlugRoute
+  '/pagar/$code': typeof PagarCodeRoute
   '/solicitar-atestado/$step': typeof SolicitarAtestadoStepRoute
   '/validar/$token': typeof ValidarTokenRoute
   '/solicitar-atestado/': typeof SolicitarAtestadoIndexRoute
@@ -106,6 +115,7 @@ export interface FileRouteTypes {
     | '/MfcgzQhVNZkBWLL'
     | '/sitemap.xml'
     | '/c/$slug'
+    | '/pagar/$code'
     | '/solicitar-atestado/$step'
     | '/validar/$token'
     | '/solicitar-atestado/'
@@ -117,6 +127,7 @@ export interface FileRouteTypes {
     | '/MfcgzQhVNZkBWLL'
     | '/sitemap.xml'
     | '/c/$slug'
+    | '/pagar/$code'
     | '/solicitar-atestado/$step'
     | '/validar/$token'
     | '/solicitar-atestado'
@@ -128,6 +139,7 @@ export interface FileRouteTypes {
     | '/MfcgzQhVNZkBWLL'
     | '/sitemap.xml'
     | '/c/$slug'
+    | '/pagar/$code'
     | '/solicitar-atestado/$step'
     | '/validar/$token'
     | '/solicitar-atestado/'
@@ -140,6 +152,7 @@ export interface RootRouteChildren {
   MfcgzQhVNZkBWLLRoute: typeof MfcgzQhVNZkBWLLRouteWithChildren
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   CSlugRoute: typeof CSlugRoute
+  PagarCodeRoute: typeof PagarCodeRoute
   SolicitarAtestadoStepRoute: typeof SolicitarAtestadoStepRoute
   ValidarTokenRoute: typeof ValidarTokenRoute
   SolicitarAtestadoIndexRoute: typeof SolicitarAtestadoIndexRoute
@@ -174,6 +187,13 @@ declare module '@tanstack/react-router' {
       path: '/c/$slug'
       fullPath: '/c/$slug'
       preLoaderRoute: typeof CSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/pagar/$code': {
+      id: '/pagar/$code'
+      path: '/pagar/$code'
+      fullPath: '/pagar/$code'
+      preLoaderRoute: typeof PagarCodeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/solicitar-atestado/': {
@@ -231,6 +251,7 @@ const rootRouteChildren: RootRouteChildren = {
   MfcgzQhVNZkBWLLRoute: MfcgzQhVNZkBWLLRouteWithChildren,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
   CSlugRoute: CSlugRoute,
+  PagarCodeRoute: PagarCodeRoute,
   SolicitarAtestadoStepRoute: SolicitarAtestadoStepRoute,
   ValidarTokenRoute: ValidarTokenRoute,
   SolicitarAtestadoIndexRoute: SolicitarAtestadoIndexRoute,

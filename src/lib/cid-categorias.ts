@@ -9,12 +9,7 @@ export type MotivoSaude = {
   cid: string;
   /** Texto que aparece no atestado */
   descricao: string;
-  icon:
-    | "thermometer"
-    | "activity"
-    | "zap"
-    | "brain"
-    | "baby";
+  emoji: string;
 };
 
 /** Motivos principais — seleção simplificada no funnel */
@@ -24,56 +19,56 @@ export const MOTIVOS_SAUDE: MotivoSaude[] = [
     label: "Resfriado / gripe",
     cid: "J00",
     descricao: "Resfriado",
-    icon: "thermometer",
+    emoji: "🤧",
   },
   {
     id: "gastroenterite",
     label: "Gastroenterite",
     cid: "A09",
     descricao: "Gastroenterite",
-    icon: "activity",
+    emoji: "🤢",
   },
   {
     id: "dor-cabeca",
     label: "Dor de cabeça",
     cid: "R51",
     descricao: "Dor de cabeça",
-    icon: "brain",
+    emoji: "🤕",
   },
   {
     id: "estresse",
     label: "Estresse",
     cid: "F43.9",
     descricao: "Estresse",
-    icon: "zap",
+    emoji: "😰",
   },
   {
     id: "enxaqueca",
     label: "Enxaqueca",
     cid: "G43.9",
     descricao: "Enxaqueca",
-    icon: "brain",
+    emoji: "🧠",
   },
   {
     id: "dor-costas",
     label: "Dor nas costas",
     cid: "M54.5",
     descricao: "Lombalgia",
-    icon: "activity",
+    emoji: "🦴",
   },
   {
     id: "colica-menstrual",
     label: "Cólica menstrual",
     cid: "N94.6",
     descricao: "Cólica menstrual",
-    icon: "baby",
+    emoji: "🌸",
   },
   {
     id: "cistite",
     label: "Cistite",
     cid: "N30.9",
     descricao: "Cistite",
-    icon: "activity",
+    emoji: "🩺",
   },
 ];
 

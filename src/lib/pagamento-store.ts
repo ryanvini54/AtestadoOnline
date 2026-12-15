@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getRedis, REDIS_KEYS } from "./redis.ts";
@@ -38,6 +39,7 @@ export type PagamentoRegistro = {
   diasAfastamento?: number;
   hospitalId?: string;
   solicitacaoHint?: string;
+  analyticsConsent?: boolean;
 };
 
 type StoreShape = {
@@ -51,6 +53,7 @@ function emptyStore(): StoreShape {
 
 const g = globalThis as typeof globalThis & {
   __meuatestadoPagamentos?: StoreShape;
+  __meuatestadoWebhookLocks?: Map<string, { token: string; expiresAt: number }>;
 };
 
 function memory(): StoreShape {
@@ -61,6 +64,55 @@ function memory(): StoreShape {
 function storePath() {
   const base = process.env.VERCEL ? "/tmp" : join(process.cwd(), "data", "pagamentos");
   return { dir: base, file: join(base, "store.json") };
+}
+
+function paymentConfirmationLockKey(orderId: string) {
+  return `${REDIS_KEYS.pagamentos}:confirmation-lock:${orderId}`;
+}
+
+export async function acquirePagamentoConfirmationLock(orderId: string): Promise<string | null> {
+  const token = randomUUID();
+  const key = paymentConfirmationLockKey(orderId);
+  const redis = getRedis();
+
+  if (redis) {
+    const result = await redis.set(key, token, { nx: true, ex: 120 });
+    return result === "OK" ? token : null;
+  }
+
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Webhook idempotency requires durable Redis in production.");
+  }
+
+  const locks = (g.__meuatestadoWebhookLocks ??= new Map());
+  const current = locks.get(key);
+  if (current && current.expiresAt > Date.now()) return null;
+  locks.set(key, { token, expiresAt: Date.now() + 120_000 });
+  return token;
+}
+
+export async function releasePagamentoConfirmationLock(
+  orderId: string,
+  token: string,
+): Promise<void> {
+  const key = paymentConfirmationLockKey(orderId);
+  const redis = getRedis();
+
+  if (redis) {
+    await redis.eval(
+      'if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("DEL", KEYS[1]) else return 0 end',
+      [key],
+      [token],
+    );
+    return;
+  }
+
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Webhook idempotency requires durable Redis in production.");
+  }
+
+  const locks = g.__meuatestadoWebhookLocks;
+  if (locks?.get(key)?.token === token) locks.delete(key);
 }
 
 async function loadDisk(): Promise<StoreShape | null> {

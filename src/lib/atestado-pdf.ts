@@ -18,6 +18,7 @@ import { medicoParaHospital, formatarCrmMedico } from "./medico-atestado.ts";
 import { isHospitalUnimed } from "./hospitais.ts";
 
 export type AtestadoPdfInput = {
+  modeloPdf?: "hospital" | "meuatestado";
   tipoAtestado: string;
   cid: string;
   doenca: string;
@@ -210,11 +211,10 @@ async function aplicarMetadadosSite(pdf: PDFDocument) {
 }
 
 function appOrigin() {
-  return (
-    process.env.VITE_APP_URL ||
-    process.env.APP_URL ||
-    "https://meuatestado.xyz"
-  ).replace(/\/$/, "");
+  return (process.env.VITE_APP_URL || process.env.APP_URL || "https://meuatestado.xyz").replace(
+    /\/$/,
+    "",
+  );
 }
 
 async function carregarLogoHospital(hospital: Hospital): Promise<Uint8Array> {
@@ -408,10 +408,34 @@ async function buildUnimedPdf(data: AtestadoPdfInput): Promise<Uint8Array> {
     wipe(22, 598, wipeW, 90);
   }
 
-  draw("CPF do Paciente:", LAYOUT_UNIMED.meta.rotuloCpf.x, LAYOUT_UNIMED.meta.rotuloCpf.y + metaOffset, 10, true);
-  draw("Nascimento:", LAYOUT_UNIMED.meta.rotuloNascimento.x, LAYOUT_UNIMED.meta.rotuloNascimento.y + metaOffset, 10, true);
-  draw("Emissão:", LAYOUT_UNIMED.meta.rotuloEmissao.x, LAYOUT_UNIMED.meta.rotuloEmissao.y + metaOffset, 10, true);
-  draw("Endereço:", LAYOUT_UNIMED.meta.rotuloEndereco.x, LAYOUT_UNIMED.meta.rotuloEndereco.y + metaOffset, 10, true);
+  draw(
+    "CPF do Paciente:",
+    LAYOUT_UNIMED.meta.rotuloCpf.x,
+    LAYOUT_UNIMED.meta.rotuloCpf.y + metaOffset,
+    10,
+    true,
+  );
+  draw(
+    "Nascimento:",
+    LAYOUT_UNIMED.meta.rotuloNascimento.x,
+    LAYOUT_UNIMED.meta.rotuloNascimento.y + metaOffset,
+    10,
+    true,
+  );
+  draw(
+    "Emissão:",
+    LAYOUT_UNIMED.meta.rotuloEmissao.x,
+    LAYOUT_UNIMED.meta.rotuloEmissao.y + metaOffset,
+    10,
+    true,
+  );
+  draw(
+    "Endereço:",
+    LAYOUT_UNIMED.meta.rotuloEndereco.x,
+    LAYOUT_UNIMED.meta.rotuloEndereco.y + metaOffset,
+    10,
+    true,
+  );
 
   draw(data.cpf, LAYOUT_UNIMED.meta.cpf.x, LAYOUT_UNIMED.meta.cpf.y + metaOffset, 10, false, 115);
   draw(
@@ -422,8 +446,22 @@ async function buildUnimedPdf(data: AtestadoPdfInput): Promise<Uint8Array> {
     false,
     95,
   );
-  draw(emissao, LAYOUT_UNIMED.meta.emissao.x, LAYOUT_UNIMED.meta.emissao.y + metaOffset, 10, false, 100);
-  draw(enderecoPaciente, LAYOUT_UNIMED.meta.endereco.x, LAYOUT_UNIMED.meta.endereco.y + metaOffset, 10, false, 330);
+  draw(
+    emissao,
+    LAYOUT_UNIMED.meta.emissao.x,
+    LAYOUT_UNIMED.meta.emissao.y + metaOffset,
+    10,
+    false,
+    100,
+  );
+  draw(
+    enderecoPaciente,
+    LAYOUT_UNIMED.meta.endereco.x,
+    LAYOUT_UNIMED.meta.endereco.y + metaOffset,
+    10,
+    false,
+    330,
+  );
   draw(`CID: ${data.cid}`, LAYOUT_UNIMED.cid.x, LAYOUT_UNIMED.cid.y, 14, true, 535);
 
   draw(
@@ -460,7 +498,13 @@ async function buildUnimedPdf(data: AtestadoPdfInput): Promise<Uint8Array> {
   const medicoInfo = medicoParaHospital(data.hospitalId);
   const medico = `${medicoInfo.nomePdf} - CRM ${formatarCrmMedico(medicoInfo, ufMedico)}`;
   wipe(180, 68, 240, 16);
-  drawCentered(medico, LAYOUT_UNIMED.medico.y, LAYOUT_UNIMED.medico.size, true, LAYOUT_UNIMED.medico.maxW);
+  drawCentered(
+    medico,
+    LAYOUT_UNIMED.medico.y,
+    LAYOUT_UNIMED.medico.size,
+    true,
+    LAYOUT_UNIMED.medico.maxW,
+  );
 
   if (data.validacaoUrl) {
     await desenharQr(
@@ -481,7 +525,11 @@ async function buildUnimedPdf(data: AtestadoPdfInput): Promise<Uint8Array> {
   return pdf.save({ useObjectStreams: false });
 }
 
-async function buildOutrosPdf(data: AtestadoPdfInput, hospital: Hospital): Promise<Uint8Array> {
+async function buildOutrosPdf(
+  data: AtestadoPdfInput,
+  hospital: Hospital,
+  fundoPersonalizado = false,
+): Promise<Uint8Array> {
   const templateBytes = b64ToBytes(TEMPLATE_OUTROS_PDF_B64);
   const pdf = await PDFDocument.load(templateBytes, { updateMetadata: false });
   const page = pdf.getPage(0);
@@ -489,6 +537,47 @@ async function buildOutrosPdf(data: AtestadoPdfInput, hospital: Hospital): Promi
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const black = rgb(0, 0, 0);
   const L = LAYOUT_OUTROS;
+
+  if (fundoPersonalizado) {
+    const pageWidth = page.getWidth();
+    const pageHeight = page.getHeight();
+    page.drawRectangle({
+      x: 0,
+      y: pageHeight - 108,
+      width: pageWidth,
+      height: 108,
+      color: rgb(0.04, 0.43, 0.32),
+    });
+    page.drawRectangle({
+      x: 0,
+      y: pageHeight - 108,
+      width: 12,
+      height: 108,
+      color: rgb(0.22, 0.78, 0.55),
+    });
+    page.drawRectangle({
+      x: pageWidth - 24,
+      y: pageHeight - 108,
+      width: 24,
+      height: 108,
+      color: rgb(0.08, 0.55, 0.41),
+      opacity: 0.8,
+    });
+    page.drawText("Meu Atestado", {
+      x: 38,
+      y: pageHeight - 48,
+      size: 20,
+      font: fontBold,
+      color: rgb(1, 1, 1),
+    });
+    page.drawText("Atestado Médico", {
+      x: 38,
+      y: pageHeight - 76,
+      size: 12,
+      font,
+      color: rgb(0.9, 0.98, 0.94),
+    });
+  }
 
   const draw = (text: string, x: number, y: number, size: number, bold = false, maxW?: number) => {
     const f = bold ? fontBold : font;
@@ -540,26 +629,28 @@ async function buildOutrosPdf(data: AtestadoPdfInput, hospital: Hospital): Promi
     }
   };
 
-  try {
-    const logoBytes = await carregarLogoHospital(hospital);
-    const logoImg = await embedPngOrJpg(pdf, logoBytes);
-    const ratio = logoImg.width / Math.max(logoImg.height, 1);
-    // Logos quadradas (ex.: São Camilo) ganham mais altura; as largas ficam na faixa horizontal
-    const maxW = ratio < 1.35 ? 108 : 145;
-    const maxH = ratio < 1.35 ? 108 : 56;
-    const scale = Math.min(maxW / logoImg.width, maxH / logoImg.height);
-    const w = logoImg.width * scale;
-    const h = logoImg.height * scale;
-    // Alinha no topo esquerdo da área da logo
-    const topY = 842.25 - 48;
-    page.drawImage(logoImg, {
-      x: 36 + (maxW - w) / 2,
-      y: topY - h,
-      width: w,
-      height: h,
-    });
-  } catch {
-    // sem logo se falhar leitura
+  if (!fundoPersonalizado) {
+    try {
+      const logoBytes = await carregarLogoHospital(hospital);
+      const logoImg = await embedPngOrJpg(pdf, logoBytes);
+      const ratio = logoImg.width / Math.max(logoImg.height, 1);
+      // Logos quadradas (ex.: São Camilo) ganham mais altura; as largas ficam na faixa horizontal
+      const maxW = ratio < 1.35 ? 108 : 145;
+      const maxH = ratio < 1.35 ? 108 : 56;
+      const scale = Math.min(maxW / logoImg.width, maxH / logoImg.height);
+      const w = logoImg.width * scale;
+      const h = logoImg.height * scale;
+      // Alinha no topo esquerdo da área da logo
+      const topY = 842.25 - 48;
+      page.drawImage(logoImg, {
+        x: 36 + (maxW - w) / 2,
+        y: topY - h,
+        width: w,
+        height: h,
+      });
+    } catch {
+      // sem logo se falhar leitura
+    }
   }
 
   drawCentered(hospital.name.toUpperCase(), L.hospitalNome.y, 12, true, 400);
@@ -589,10 +680,7 @@ async function buildOutrosPdf(data: AtestadoPdfInput, hospital: Hospital): Promi
     500,
   );
   drawSegments(
-    [
-      { text: dataIni, bold: true },
-      { text: ", tendo como causa do atendimento o código abaixo:" },
-    ],
+    [{ text: dataIni, bold: true }, { text: ", tendo como causa do atendimento o código abaixo:" }],
     L.corpo[2].x,
     L.corpo[2].y,
     12,
@@ -613,7 +701,7 @@ async function buildOutrosPdf(data: AtestadoPdfInput, hospital: Hospital): Promi
   // Nome/CRM — sem wipe branco (ele cobria "Assinatura do Médico" do template).
   // Desenha ACIMA do rótulo de assinatura do PDF modelo.
   const medicoInfo = medicoParaHospital(data.hospitalId);
-  if (!isHospitalUnimed(data.hospitalId)) {
+  if (!isHospitalUnimed(data.hospitalId) || fundoPersonalizado) {
     const nomeY = L.medico.y + 22;
     const crmY = L.medico.y + 8;
     drawCentered(`${medicoInfo.nomePdf}`, nomeY, 10, true, 420);
@@ -633,6 +721,9 @@ async function buildOutrosPdf(data: AtestadoPdfInput, hospital: Hospital): Promi
 
 export async function buildAtestadoPdfBytes(data: AtestadoPdfInput): Promise<Uint8Array> {
   const hospital = getHospitalById(data.hospitalId);
+  if (data.modeloPdf === "meuatestado" && hospital) {
+    return buildOutrosPdf(data, hospital, true);
+  }
   if (hospital && hospital.layout === "outros") {
     return buildOutrosPdf(data, hospital);
   }

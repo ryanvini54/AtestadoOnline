@@ -50,7 +50,11 @@ export function toUtmifyUtc(isoOrDate: string | Date): string {
   return d.toISOString().replace("T", " ").slice(0, 19);
 }
 
-async function enviarParaToken(token: string, input: UtmifyOrderInput, label: string): Promise<void> {
+async function enviarParaToken(
+  token: string,
+  input: UtmifyOrderInput,
+  label: string,
+): Promise<void> {
   const body = {
     orderId: input.orderId,
     platform: "MeuAtestado",
@@ -110,8 +114,13 @@ async function enviarParaToken(token: string, input: UtmifyOrderInput, label: st
   }
 }
 
-/** Envia o pedido para todas as contas Utmify configuradas (Meta + Google). */
-export async function enviarPedidoUtmify(input: UtmifyOrderInput): Promise<void> {
+/** Envia o pedido para todas as contas Utmify configuradas (Meta + Google) após consentimento. */
+export async function enviarPedidoUtmify(
+  input: UtmifyOrderInput,
+  analyticsConsent: boolean,
+): Promise<void> {
+  if (!analyticsConsent) return;
+
   const tokens = apiTokens();
   if (tokens.length === 0) {
     console.error("[utmify] token ausente — pedido não enviado");

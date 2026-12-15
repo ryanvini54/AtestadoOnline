@@ -36,6 +36,7 @@ export type FunnelPersisted = {
   form: FunnelFormData;
   selecionada: Clinica | null;
   clinicas: Clinica[];
+  currentStep?: number;
 };
 
 function canUseStorage() {
@@ -47,8 +48,11 @@ export function loadFunnelState(): FunnelPersisted | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as FunnelPersisted & { step?: number };
+    const parsed = JSON.parse(raw) as Omit<FunnelPersisted, "form"> & {
+      form: FunnelFormData & { aceitaContatoRecuperacao?: boolean };
+    };
     if (!parsed?.form) return null;
+    delete parsed.form.aceitaContatoRecuperacao;
     const form = {
       ...parsed.form,
       hospitalId: parsed.form.hospitalId ?? "",
@@ -60,14 +64,15 @@ export function loadFunnelState(): FunnelPersisted | null {
     if (normalizarCid(form.cid) === "J00" && /resfriado comum/i.test(form.doenca)) {
       form.doenca = "Resfriado";
     }
-    if (!form.dataFim && form.dataInicio) {
-      const dias = form.diasAfastamento || 1;
-      form.dataFim = dias <= 1 ? form.dataInicio : addDiasIso(form.dataInicio, dias - 1);
+    if (form.dataInicio) {
+      const dias = Math.max(1, Math.floor(form.diasAfastamento || 1));
+      form.dataFim = addDiasIso(form.dataInicio, dias - 1);
     }
     return {
       form,
       selecionada: parsed.selecionada ?? null,
       clinicas: parsed.clinicas ?? [],
+      currentStep: parsed.currentStep,
     };
   } catch {
     return null;
@@ -78,7 +83,9 @@ export function saveFunnelState(state: FunnelPersisted) {
   if (!canUseStorage()) return;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {}
+  } catch {
+    // Storage can be unavailable in private browsing or when the quota is full.
+  }
 }
 
 export function loadFunnelPreviewImage(): string | null {
@@ -94,7 +101,9 @@ export function saveFunnelPreviewImage(imageDataUrl: string) {
   if (!canUseStorage()) return;
   try {
     sessionStorage.setItem(PREVIEW_IMG_KEY, imageDataUrl);
-  } catch {}
+  } catch {
+    // The preview can be regenerated if session storage is unavailable.
+  }
 }
 
 export function clearFunnelState() {
@@ -102,5 +111,7 @@ export function clearFunnelState() {
   try {
     localStorage.removeItem(STORAGE_KEY);
     sessionStorage.removeItem(PREVIEW_IMG_KEY);
-  } catch {}
+  } catch {
+    // Clearing is best-effort when browser storage is disabled.
+  }
 }

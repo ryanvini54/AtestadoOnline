@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getRedis, REDIS_KEYS } from "./redis.ts";
@@ -6,6 +6,7 @@ import { getRedis, REDIS_KEYS } from "./redis.ts";
 /** Espelho do payload de geração do PDF (evita ciclo com atestado.functions). */
 export type SolicitacaoInput = {
   hospitalId?: string;
+  modeloPdf?: "hospital" | "meuatestado";
   tipoAtestado: string;
   cid: string;
   doenca: string;
@@ -60,6 +61,8 @@ export type SolicitacaoAdmin = {
   /** Última etapa do funil vista por este lead (1–10). */
   ultimaEtapa?: string;
   ultimaEtapaEm?: string;
+  recuperacaoConsentidaEm?: string;
+  analyticsSessionHash?: string;
 };
 
 export type AcessoAdmin = {
@@ -67,9 +70,10 @@ export type AcessoAdmin = {
   em: string;
   path: string;
   step?: string;
-  ip?: string;
-  userAgent?: string;
-  cpf?: string;
+  sessionHash: string;
+  utmSource?: string;
+  utmMedium?: string;
+  utmCampaign?: string;
 };
 
 type StoreShape = {
@@ -124,12 +128,18 @@ async function hydrate(): Promise<StoreShape> {
   const redis = getRedis();
   if (redis) {
     try {
-      const remote = await redis.get<StoreShape>(REDIS_KEYS.admin);
+      const [remote, analytics] = await Promise.all([
+        redis.get<StoreShape>(REDIS_KEYS.admin),
+        redis.get<AcessoAdmin[]>(REDIS_KEYS.analytics),
+      ]);
       const store =
         remote && Array.isArray(remote.solicitacoes) && Array.isArray(remote.acessos)
           ? remote
           : emptyStore();
+      const tinhaAcessosAntigos = store.acessos.length > 0;
+      store.acessos = Array.isArray(analytics) ? analytics : [];
       g.__meuatestadoAdmin = store;
+      if (tinhaAcessosAntigos) await persist(store);
       return store;
     } catch (err) {
       console.error("[admin-store] falha ao ler Redis", err);
@@ -152,7 +162,19 @@ async function persist(store: StoreShape) {
   const redis = getRedis();
   if (redis) {
     try {
-      await redis.set(REDIS_KEYS.admin, store);
+      await redis.set(REDIS_KEYS.admin, { ...store, acessos: [] });
+      const latestEvent = store.acessos.reduce(
+        (latest, event) => Math.max(latest, Date.parse(event.em) || 0),
+        0,
+      );
+      const expiresInSeconds = Math.ceil(
+        (latestEvent + ANALYTICS_RETENTION_MS - Date.now()) / 1000,
+      );
+      if (expiresInSeconds > 0 && store.acessos.length) {
+        await redis.set(REDIS_KEYS.analytics, store.acessos, { ex: expiresInSeconds });
+      } else {
+        await redis.del(REDIS_KEYS.analytics);
+      }
       return;
     } catch (err) {
       console.error("[admin-store] falha ao gravar Redis", err);
@@ -162,10 +184,21 @@ async function persist(store: StoreShape) {
 }
 
 const MAX_SOLICITACOES = 2000;
-const MAX_ACESSOS = 3000;
+const MAX_ACESSOS = 20_000;
+const ANALYTICS_RETENTION_MS = 60 * 24 * 60 * 60 * 1000;
 
 function cpfDigits(cpf: string) {
   return cpf.replace(/\D/g, "");
+}
+
+export function isRetainedAnalyticsEvent(event: AcessoAdmin, now = Date.now()) {
+  const timestamp = Date.parse(event.em);
+  return (
+    typeof event.sessionHash === "string" &&
+    /^[a-f0-9]{64}$/i.test(event.sessionHash) &&
+    Number.isFinite(timestamp) &&
+    timestamp >= now - ANALYTICS_RETENTION_MS
+  );
 }
 
 /** Lead ainda sem prévia/token — candidato a merge no mesmo funil. */
@@ -182,27 +215,23 @@ function isPayloadCompleto(
 export async function registrarAcesso(dados: Omit<AcessoAdmin, "id" | "em">) {
   const store = await hydrate();
   const agora = new Date().toISOString();
-  const cpf = dados.cpf ? cpfDigits(dados.cpf) : "";
+  store.acessos = store.acessos.filter((event) => isRetainedAnalyticsEvent(event));
+  store.acessos = store.acessos.filter(
+    (event) => event.sessionHash !== dados.sessionHash || event.step !== dados.step,
+  );
   store.acessos.unshift({
     id: randomBytes(8).toString("hex"),
     em: agora,
     ...dados,
-    cpf: cpf || undefined,
   });
   if (store.acessos.length > MAX_ACESSOS) store.acessos.length = MAX_ACESSOS;
 
-  // Atualiza última etapa do lead mais recente (mesmo CPF ou mesmo IP incompleto)
+  // Only link a pseudonymous session to a lead when recovery contact was separately authorized.
   const step = dados.step || undefined;
   if (step || dados.path) {
-    let alvo: SolicitacaoAdmin | undefined;
-    if (cpf.length === 11) {
-      alvo = store.solicitacoes.find((s) => cpfDigits(s.cpf) === cpf);
-    }
-    if (!alvo && dados.ip) {
-      alvo = store.solicitacoes.find(
-        (s) => s.ip === dados.ip && (isLeadIncompleto(s) || !s.ultimaEtapa),
-      );
-    }
+    const alvo = store.solicitacoes.find(
+      (s) => Boolean(s.recuperacaoConsentidaEm) && s.analyticsSessionHash === dados.sessionHash,
+    );
     if (alvo) {
       alvo.ultimaEtapa = step || alvo.ultimaEtapa;
       alvo.ultimaEtapaEm = agora;
@@ -240,6 +269,8 @@ export async function salvarSolicitacao(
         hospitalId: dados.hospitalId || prev.hospitalId,
         ip: dados.ip || prev.ip,
         userAgent: dados.userAgent || prev.userAgent,
+        recuperacaoConsentidaEm: dados.recuperacaoConsentidaEm ?? prev.recuperacaoConsentidaEm,
+        analyticsSessionHash: dados.analyticsSessionHash ?? prev.analyticsSessionHash,
         input: dados.input?.cid ? dados.input : prev.input,
       };
       store.solicitacoes.splice(idxIncompleto, 1);
@@ -305,6 +336,8 @@ export async function salvarSolicitacao(
     validacaoUrl: dados.validacaoUrl,
     ip: dados.ip,
     userAgent: dados.userAgent,
+    recuperacaoConsentidaEm: dados.recuperacaoConsentidaEm,
+    analyticsSessionHash: dados.analyticsSessionHash,
     input: dados.input,
     pdfFinalGeradoEm: dados.pdfFinalGeradoEm,
     entregueEm: dados.entregueEm,
@@ -317,56 +350,6 @@ export async function salvarSolicitacao(
   return registro;
 }
 
-/** Lead parcial (formulário de dados pessoais, antes da prévia). */
-export async function salvarLeadParcial(dados: {
-  paciente: string;
-  cpf: string;
-  telefone: string;
-  email: string;
-  hospitalId?: string;
-  ip?: string;
-  userAgent?: string;
-}): Promise<SolicitacaoAdmin> {
-  const cpf = dados.cpf.replace(/\D/g, "");
-  return salvarSolicitacao({
-    paciente: dados.paciente.trim(),
-    cpf,
-    telefone: dados.telefone.replace(/\D/g, ""),
-    email: dados.email.trim(),
-    hospitalId: dados.hospitalId || "",
-    cid: "",
-    doenca: "",
-    dataInicio: "",
-    dataFim: "",
-    diasAfastamento: 0,
-    tokenValidacao: "",
-    validacaoUrl: "",
-    ip: dados.ip,
-    userAgent: dados.userAgent,
-    // status omitido → preserva pago/entregue no upsert
-    input: {
-      tipoAtestado: "Atestado para Trabalho",
-      cid: "A09",
-      doenca: "",
-      dataInicio: new Date().toISOString().slice(0, 10),
-      dataFim: new Date().toISOString().slice(0, 10),
-      diasAfastamento: 1,
-      nome: dados.paciente.trim(),
-      cpf,
-      hospitalId: dados.hospitalId || "",
-      unidadeSelecionada: {
-        nome: "",
-        endereco: "",
-        bairro: "",
-        cidade: "",
-        uf: "",
-        cep: "",
-        telefone: "",
-      },
-    },
-  });
-}
-
 export async function listarSolicitacoes(): Promise<SolicitacaoAdmin[]> {
   const store = await hydrate();
   return store.solicitacoes;
@@ -374,6 +357,11 @@ export async function listarSolicitacoes(): Promise<SolicitacaoAdmin[]> {
 
 export async function listarAcessos(limit = 200): Promise<AcessoAdmin[]> {
   const store = await hydrate();
+  const retained = store.acessos.filter((event) => isRetainedAnalyticsEvent(event));
+  if (retained.length !== store.acessos.length) {
+    store.acessos = retained;
+    await persist(store);
+  }
   return store.acessos.slice(0, limit);
 }
 
@@ -384,7 +372,9 @@ export async function buscarSolicitacao(id: string): Promise<SolicitacaoAdmin | 
 
 export async function atualizarSolicitacao(
   id: string,
-  patch: Partial<Pick<SolicitacaoAdmin, "status" | "entregueEm" | "pdfFinalGeradoEm" | "atualizadoEm">>,
+  patch: Partial<
+    Pick<SolicitacaoAdmin, "status" | "entregueEm" | "pdfFinalGeradoEm" | "atualizadoEm">
+  >,
 ): Promise<SolicitacaoAdmin | null> {
   const store = await hydrate();
   const idx = store.solicitacoes.findIndex((s) => s.id === id);
@@ -405,6 +395,34 @@ export async function excluirSolicitacao(id: string): Promise<boolean> {
   store.solicitacoes.splice(idx, 1);
   await persist(store);
   return true;
+}
+
+export async function revogarConsentimentoRecuperacao(id: string): Promise<boolean> {
+  const store = await hydrate();
+  const lead = store.solicitacoes.find((solicitacao) => solicitacao.id === id);
+  if (!lead || !lead.recuperacaoConsentidaEm) return false;
+
+  const sessionHash = lead.analyticsSessionHash;
+  delete lead.recuperacaoConsentidaEm;
+  delete lead.analyticsSessionHash;
+  if (sessionHash) {
+    store.acessos = store.acessos.filter((event) => event.sessionHash !== sessionHash);
+  }
+  await persist(store);
+  return true;
+}
+
+export async function removerEventosAnalyticsSession(sessionHash: string) {
+  const store = await hydrate();
+  const hasAccessEvents = store.acessos.some((event) => event.sessionHash === sessionHash);
+  const linkedLeads = store.solicitacoes.filter(
+    (lead) => lead.analyticsSessionHash === sessionHash,
+  );
+  if (!hasAccessEvents && linkedLeads.length === 0) return;
+
+  store.acessos = store.acessos.filter((event) => event.sessionHash !== sessionHash);
+  for (const lead of linkedLeads) delete lead.analyticsSessionHash;
+  await persist(store);
 }
 
 /** Marca como pago a solicitação mais recente (preview) com o CPF informado. */
@@ -440,18 +458,21 @@ function readEnv(key: string): string | undefined {
   }
 }
 
-export function adminPassword() {
-  return readEnv("ADMIN_PASSWORD") || "Jaogay123";
+function adminPassword() {
+  const password = readEnv("ADMIN_PASSWORD");
+  const minimumLength = process.env.NODE_ENV === "development" ? 1 : 12;
+  return password && password.length >= minimumLength ? password : undefined;
 }
 
-/** Segredo fixo de app + env: nunca depende de inlining no build. */
 function sessionSecret() {
-  const fromEnv =
-    readEnv("ADMIN_SESSION_SECRET") ||
-    readEnv("VALIDACAO_SECRET") ||
-    readEnv("ADMIN_PASSWORD");
-  // Sufixo evita colisão com assinatura de validação de PDF
-  return `${fromEnv || "Jaogay123"}:meuatestado-admin-v1`;
+  const secret = readEnv("ADMIN_SESSION_SECRET");
+  return secret && Buffer.byteLength(secret, "utf8") >= 32 ? secret : undefined;
+}
+
+export function adminAuthConfigured() {
+  const password = adminPassword();
+  const secret = sessionSecret();
+  return Boolean(password && secret && password !== secret);
 }
 
 function b64url(buf: Buffer | string) {
@@ -460,16 +481,21 @@ function b64url(buf: Buffer | string) {
 }
 
 function sign(body: string) {
-  return createHmac("sha256", sessionSecret()).update(body).digest("base64url");
+  const secret = sessionSecret();
+  if (!secret) throw new Error("Autenticação administrativa não configurada.");
+  return createHmac("sha256", secret).update(body).digest("base64url");
 }
 
 export function criarSessaoAdmin(): string {
+  if (!adminAuthConfigured()) {
+    throw new Error("Autenticação administrativa não configurada.");
+  }
   const body = b64url(JSON.stringify({ exp: Date.now() + 7 * 24 * 60 * 60 * 1000 }));
   return `${body}.${sign(body)}`;
 }
 
 export function validarSessaoAdmin(token: string | undefined | null): boolean {
-  if (!token) return false;
+  if (!token || !adminAuthConfigured()) return false;
   const i = token.lastIndexOf(".");
   if (i <= 0) return false;
   const body = token.slice(0, i);
@@ -486,8 +512,9 @@ export function validarSessaoAdmin(token: string | undefined | null): boolean {
 }
 
 export function verificarSenhaAdmin(senha: string): boolean {
-  const expected = Buffer.from(adminPassword());
-  const got = Buffer.from(senha.trim());
-  if (expected.length !== got.length) return false;
+  const password = adminPassword();
+  if (!password || !adminAuthConfigured()) return false;
+  const expected = createHash("sha256").update(password).digest();
+  const got = createHash("sha256").update(senha.trim()).digest();
   return timingSafeEqual(expected, got);
 }

@@ -3,7 +3,8 @@ import { readEnv } from "./env.ts";
 const API_BASE = "https://api.usecyberhub.com/v1";
 
 function apiKey(): string {
-  const key = readEnv("CYBERHUB_API_KEY") || readEnv("PAYMENT_API_KEY");
+  const key =
+    readEnv("GATEWAY_API_KEY") || readEnv("CYBERHUB_API_KEY") || readEnv("PAYMENT_API_KEY");
   if (!key) throw new Error("Pagamento indisponível no momento. Tente novamente.");
   return key;
 }
@@ -137,6 +138,7 @@ export async function buscarTransacao(id: string): Promise<{
 }> {
   const res = await fetch(`${API_BASE}/payments/transactions/${encodeURIComponent(id)}`, {
     headers: { "X-API-Key": apiKey() },
+    signal: AbortSignal.timeout(10_000),
   });
   const text = await res.text();
   if (!res.ok) sanitizeProviderError(res.status, text);

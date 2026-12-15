@@ -3,16 +3,24 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { criarTransacaoPix, buscarTransacao } from "./payment-gateway.ts";
 import {
+  acquirePagamentoConfirmationLock,
   atualizarPagamento,
   buscarPagamentoPorOrder,
+  releasePagamentoConfirmationLock,
   salvarPagamento,
   type PagamentoRegistro,
 } from "./pagamento-store.ts";
 import { enviarPedidoUtmify, toUtmifyUtc } from "./utmify.ts";
-import { calcularTotalPedido, ORDER_BUMP_PACOTE3, ORDER_BUMP_QR, precoPorDias } from "./precos-atestado.ts";
+import {
+  calcularTotalPedido,
+  ORDER_BUMP_PACOTE3,
+  ORDER_BUMP_QR,
+  precoPorDias,
+} from "./precos-atestado.ts";
 import type { TrackingUtms } from "./utm.ts";
 import { atualizarSolicitacao, listarSolicitacoes, marcarPagoPorCpf } from "./admin-store.ts";
 import { buildAtestadoPdfBytes } from "./atestado-pdf.ts";
+import { isVerifiedPaidTransaction } from "./payment-webhook-security.ts";
 
 const trackingSchema = z.object({
   src: z.string().nullable().optional(),
@@ -66,7 +74,7 @@ function buildProducts(input: {
   if (input.orderBumpPacote3) {
     products.push({
       id: "bump-pacote3",
-      name: "Pacote 3 Atestados",
+      name: "Pacote com 3 avaliações",
       quantity: 1,
       priceInCents: Math.round(ORDER_BUMP_PACOTE3.preco * 100),
     });
@@ -82,6 +90,70 @@ function clientSafeError(err: unknown): string {
   return msg;
 }
 
+async function confirmarPagamentoViaProvedor(
+  pagamento: PagamentoRegistro,
+): Promise<PagamentoRegistro | null> {
+  const lockToken = await acquirePagamentoConfirmationLock(pagamento.orderId);
+  if (!lockToken) return buscarPagamentoPorOrder(pagamento.orderId);
+
+  try {
+    const current = await buscarPagamentoPorOrder(pagamento.orderId);
+    if (!current || current.status === "paid") return current;
+
+    const remote = await buscarTransacao(current.transactionId);
+    if (!isVerifiedPaidTransaction(current.transactionId, current.amountCents, remote)) {
+      console.error("[confirmarPagamento] transação, status ou valor divergente");
+      return current;
+    }
+
+    const paidAt = remote.paidAt || new Date().toISOString();
+    const fee = remote.feeAmount ?? current.feeAmount;
+    const net = remote.netAmount ?? current.netAmount;
+    const updated = await atualizarPagamento(current.orderId, {
+      status: "paid",
+      paidAt,
+      paidAtUtc: toUtmifyUtc(paidAt),
+      feeAmount: fee,
+      netAmount: net,
+    });
+    if (!updated) return null;
+
+    try {
+      await enviarPedidoUtmify(
+        {
+          orderId: updated.orderId,
+          status: "paid",
+          createdAtUtc: updated.createdAtUtc,
+          approvedDateUtc: toUtmifyUtc(paidAt),
+          customer: {
+            name: updated.customer.name,
+            email: updated.customer.email,
+            phone: updated.customer.phone,
+            document: updated.customer.document,
+            ip: updated.customer.ip,
+          },
+          products: updated.products,
+          tracking: updated.tracking,
+          totalPriceInCents: updated.amountCents,
+          gatewayFeeInCents: Math.round(fee * 100),
+          userCommissionInCents: Math.round(net * 100),
+        },
+        updated.analyticsConsent === true,
+      );
+    } catch (error) {
+      console.error("[confirmarPagamento] envio Utmify falhou", error);
+    }
+
+    return updated;
+  } finally {
+    try {
+      await releasePagamentoConfirmationLock(pagamento.orderId, lockToken);
+    } catch (error) {
+      console.error("[confirmarPagamento] liberar idempotência falhou", error);
+    }
+  }
+}
+
 export const criarPagamentoPix = createServerFn({ method: "POST" })
   .validator((d: unknown) =>
     z
@@ -93,6 +165,7 @@ export const criarPagamentoPix = createServerFn({ method: "POST" })
         diasAfastamento: z.number().int().min(1).max(365),
         orderBumpQr: z.boolean(),
         orderBumpPacote3: z.boolean(),
+        analyticsConsent: z.boolean().default(false),
         hospitalId: z.string().optional(),
         tracking: trackingSchema.optional(),
         ip: z.string().optional(),
@@ -158,6 +231,7 @@ export const criarPagamentoPix = createServerFn({ method: "POST" })
         },
         tracking,
         products,
+        analyticsConsent: data.analyticsConsent,
         diasAfastamento: data.diasAfastamento,
         hospitalId: data.hospitalId,
       };
@@ -165,24 +239,27 @@ export const criarPagamentoPix = createServerFn({ method: "POST" })
       await salvarPagamento(reg);
 
       // Utmify: Pix gerado
-      await enviarPedidoUtmify({
-        orderId,
-        status: "waiting_payment",
-        createdAtUtc,
-        approvedDateUtc: null,
-        customer: {
-          name: reg.customer.name,
-          email: reg.customer.email,
-          phone: reg.customer.phone,
-          document: reg.customer.document,
-          ip: reg.customer.ip,
+      await enviarPedidoUtmify(
+        {
+          orderId,
+          status: "waiting_payment",
+          createdAtUtc,
+          approvedDateUtc: null,
+          customer: {
+            name: reg.customer.name,
+            email: reg.customer.email,
+            phone: reg.customer.phone,
+            document: reg.customer.document,
+            ip: reg.customer.ip,
+          },
+          products,
+          tracking,
+          totalPriceInCents: amountCents,
+          gatewayFeeInCents: feeCents,
+          userCommissionInCents: netCents > 0 ? netCents : amountCents - feeCents,
         },
-        products,
-        tracking,
-        totalPriceInCents: amountCents,
-        gatewayFeeInCents: feeCents,
-        userCommissionInCents: netCents > 0 ? netCents : amountCents - feeCents,
-      });
+        data.analyticsConsent,
+      );
 
       return {
         success: true as const,
@@ -219,46 +296,16 @@ export const consultarPagamentoPix = createServerFn({ method: "POST" })
         };
       }
 
-      // Poll no provedor (sem expor nome)
       try {
-        const remote = await buscarTransacao(reg.transactionId);
-        const st = remote.status.toUpperCase();
-        if (st === "APPROVED" || st === "PAID" || st === "COMPLETED") {
-          const paidAt = remote.paidAt || new Date().toISOString();
-          const fee = remote.feeAmount ?? reg.feeAmount;
-          const net = remote.netAmount ?? reg.netAmount;
-          await atualizarPagamento(reg.orderId, {
-            status: "paid",
-            paidAt,
-            paidAtUtc: toUtmifyUtc(paidAt),
-            feeAmount: fee,
-            netAmount: net,
-          });
-          await enviarPedidoUtmify({
-            orderId: reg.orderId,
-            status: "paid",
-            createdAtUtc: reg.createdAtUtc,
-            approvedDateUtc: toUtmifyUtc(paidAt),
-            customer: {
-              name: reg.customer.name,
-              email: reg.customer.email,
-              phone: reg.customer.phone,
-              document: reg.customer.document,
-              ip: reg.customer.ip,
-            },
-            products: reg.products,
-            tracking: reg.tracking,
-            totalPriceInCents: reg.amountCents,
-            gatewayFeeInCents: Math.round(fee * 100),
-            userCommissionInCents: Math.round(net * 100),
-          });
+        const confirmed = await confirmarPagamentoViaProvedor(reg);
+        if (confirmed?.status === "paid") {
           return {
             success: true as const,
             status: "paid" as const,
-            orderId: reg.orderId,
-            amount: reg.amount,
-            emv: reg.emv,
-            qrImage: reg.qrImage,
+            orderId: confirmed.orderId,
+            amount: confirmed.amount,
+            emv: confirmed.emv,
+            qrImage: confirmed.qrImage,
           };
         }
       } catch (err) {
@@ -303,21 +350,9 @@ export const baixarPdfAposPagamento = createServerFn({ method: "POST" })
 
       if (reg.status !== "paid") {
         try {
-          const remote = await buscarTransacao(reg.transactionId);
-          const st = remote.status.toUpperCase();
-          if (st === "APPROVED" || st === "PAID" || st === "COMPLETED") {
-            const paidAt = remote.paidAt || new Date().toISOString();
-            reg =
-              (await atualizarPagamento(reg.orderId, {
-                status: "paid",
-                paidAt,
-                paidAtUtc: toUtmifyUtc(paidAt),
-                feeAmount: remote.feeAmount ?? reg.feeAmount,
-                netAmount: remote.netAmount ?? reg.netAmount,
-              })) || { ...reg, status: "paid" };
-          }
-        } catch {
-          /* ignore */
+          reg = (await confirmarPagamentoViaProvedor(reg)) || reg;
+        } catch (error) {
+          console.error("[baixarPdfAposPagamento] consulta de pagamento falhou", error);
         }
       }
 
@@ -336,8 +371,7 @@ export const baixarPdfAposPagamento = createServerFn({ method: "POST" })
       const candidatas = all
         .filter((s) => s.cpf.replace(/\D/g, "") === cpf)
         .sort((a, b) => (a.criadoEm < b.criadoEm ? 1 : -1));
-      const registro =
-        candidatas.find((s) => s.input?.cid && s.tokenValidacao) || candidatas[0];
+      const registro = candidatas.find((s) => s.input?.cid && s.tokenValidacao) || candidatas[0];
 
       if (!registro?.input?.cid || !registro.tokenValidacao) {
         return {

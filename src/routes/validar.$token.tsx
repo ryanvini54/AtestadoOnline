@@ -14,13 +14,22 @@ export const Route = createFileRoute("/validar/$token")({
         content: "Verifique a autenticidade do atestado médico digital.",
       },
       { name: "robots", content: "noindex, nofollow" },
+      { name: "referrer", content: "no-referrer" },
       { name: "color-scheme", content: "light only" },
     ],
   }),
   component: ValidarPage,
 });
 
-function Campo({ label, valor, border = true }: { label: string; valor: string; border?: boolean }) {
+function Campo({
+  label,
+  valor,
+  border = true,
+}: {
+  label: string;
+  valor: string;
+  border?: boolean;
+}) {
   return (
     <div className={`flex flex-col py-4 ${border ? "border-t border-slate-100" : ""}`}>
       <span className="mb-1 text-[10px] font-black uppercase tracking-widest text-slate-400 md:text-xs">
@@ -100,8 +109,7 @@ function ValidarPage() {
                   Não foi possível validar este atestado. O link pode estar incorreto ou expirado.
                 </p>
                 <Link
-                  to="/solicitar-atestado/$step"
-                  params={{ step: "1" }}
+                  to="/solicitar-atestado"
                   className="inline-flex rounded-lg bg-[#00995D] px-6 py-3 text-sm font-semibold text-white hover:opacity-90"
                 >
                   Voltar ao início
@@ -137,7 +145,8 @@ function ValidarPage() {
 
               <div className="mb-10 rounded-2xl border border-[#B3E1CD] bg-[#E6F5EE] p-4">
                 <p className="text-center text-sm text-[#007a4a] md:text-base">
-                  <strong>Documento Válido</strong> - Assinado digitalmente com certificado ICP-Brasil
+                  <strong>Documento Válido</strong> - Assinado digitalmente com certificado
+                  ICP-Brasil
                 </p>
               </div>
 
@@ -156,8 +165,9 @@ function ValidarPage() {
 
               <div className="mt-10 rounded-2xl border border-[#FFE6B3] bg-[#FFF9E6] p-5">
                 <p className="text-xs leading-relaxed text-[#856404] md:text-sm">
-                  <strong>Certificação Digital:</strong> Este documento foi assinado digitalmente com
-                  certificado digital padrão ICP-Brasil amparado pela Medida Provisória 2200-2/2001.
+                  <strong>Certificação Digital:</strong> Este documento foi assinado digitalmente
+                  com certificado digital padrão ICP-Brasil amparado pela Medida Provisória
+                  2200-2/2001.
                 </p>
               </div>
             </div>

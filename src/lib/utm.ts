@@ -1,3 +1,5 @@
+import { hasAnalyticsConsent } from "./analytics-consent";
+
 export type TrackingUtms = {
   src: string | null;
   sck: string | null;
@@ -55,7 +57,7 @@ function hasAny(u: TrackingUtms) {
 
 /** Captura UTMs da URL atual e persiste (primeira atribuição + refresh de parâmetros presentes). */
 export function capturarUtmsDaUrl(): TrackingUtms {
-  if (typeof window === "undefined") return emptyUtms();
+  if (typeof window === "undefined" || !hasAnalyticsConsent()) return emptyUtms();
   try {
     const fromUrl = pickFromSearch(new URLSearchParams(window.location.search));
     const saved = carregarUtms();
@@ -70,7 +72,7 @@ export function capturarUtmsDaUrl(): TrackingUtms {
 }
 
 export function carregarUtms(): TrackingUtms {
-  if (typeof window === "undefined") return emptyUtms();
+  if (typeof window === "undefined" || !hasAnalyticsConsent()) return emptyUtms();
   try {
     const raw = localStorage.getItem(UTM_KEY);
     if (!raw) return emptyUtms();

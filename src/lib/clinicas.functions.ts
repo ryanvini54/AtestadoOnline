@@ -23,11 +23,11 @@ export type Clinica = {
   placeId: string;
 };
 
-async function geocode(address: string, apiKey: string) {
+async function geocode(address: string, apiKey: string, signal: AbortSignal) {
   const trimmed = address.trim();
   if (!trimmed) return null;
   const url = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(trimmed)}&region=br&key=${apiKey}`;
-  const r = await fetch(url);
+  const r = await fetch(url, { signal });
   const j = (await r.json()) as {
     status: string;
     results: Array<{ geometry: { location: { lat: number; lng: number } } }>;
@@ -41,21 +41,26 @@ async function resolverCentro(
   apiKey: string,
 ): Promise<{ lat: number; lng: number } | null> {
   const cepDigits = data.cep.replace(/\D/g, "");
-  const cepFmt = cepDigits.length === 8 ? `${cepDigits.slice(0, 5)}-${cepDigits.slice(5)}` : data.cep;
+  const cepFmt =
+    cepDigits.length === 8 ? `${cepDigits.slice(0, 5)}-${cepDigits.slice(5)}` : data.cep;
 
+  const signal = AbortSignal.timeout(4_000);
   const tentativas = [
     [data.rua, data.numero, data.bairro, data.cidade, data.uf, cepFmt].filter(Boolean).join(", "),
-    [data.rua, data.numero, data.bairro, data.cidade, data.uf].filter(Boolean).join(", "),
-    [data.rua, data.numero, data.cidade, data.uf].filter(Boolean).join(", "),
-    [data.bairro, data.cidade, data.uf, "Brasil"].filter(Boolean).join(", "),
-    cepFmt && data.cidade && data.uf ? `${cepFmt}, ${data.cidade} - ${data.uf}, Brasil` : "",
-    cepFmt ? `${cepFmt}, Brasil` : "",
     data.cidade && data.uf ? `${data.cidade}, ${data.uf}, Brasil` : "",
   ].filter((t) => t.length > 5);
 
   for (const endereco of tentativas) {
-    const loc = await geocode(endereco, apiKey);
-    if (loc) return loc;
+    try {
+      const loc = await geocode(endereco, apiKey, signal);
+      if (loc) return loc;
+    } catch (error) {
+      if (signal.aborted) {
+        console.warn("[clinicas] tempo limite na geocodificação; seguindo sem localização exata");
+        return null;
+      }
+      throw error;
+    }
   }
   return null;
 }
@@ -68,7 +73,15 @@ export const buscarClinicas = createServerFn({ method: "POST" })
   .validator((d: unknown) => inputSchema.parse(d))
   .handler(async ({ data }) => {
     const apiKey = process.env.GOOGLE_MAPS_API_KEY;
-    if (!apiKey) throw new Error("GOOGLE_MAPS_API_KEY não configurada");
+    if (!apiKey) {
+      return {
+        success: false as const,
+        available: false as const,
+        unidades: [] as Clinica[],
+        cidade: data.cidade,
+        uf: data.uf,
+      };
+    }
 
     let cidade = data.cidade;
     let uf = data.uf;
@@ -76,7 +89,7 @@ export const buscarClinicas = createServerFn({ method: "POST" })
 
     if (centro && (!cidade || !uf)) {
       const geoUrl = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${centro.lat},${centro.lng}&language=pt-BR&key=${apiKey}`;
-      const gr = await fetch(geoUrl);
+      const gr = await fetch(geoUrl, { signal: AbortSignal.timeout(4_000) });
       const gj = (await gr.json()) as {
         status: string;
         results: Array<{
@@ -97,7 +110,15 @@ export const buscarClinicas = createServerFn({ method: "POST" })
       }
     }
 
-    if (!cidade) return { success: false as const, unidades: [] as Clinica[], cidade: "", uf: "" };
+    if (!cidade) {
+      return {
+        success: false as const,
+        available: true as const,
+        unidades: [] as Clinica[],
+        cidade: "",
+        uf: "",
+      };
+    }
 
     const textQuery = `Unimed em ${cidade}${uf ? " - " + uf : ""}`;
     const searchBody: Record<string, unknown> = {
@@ -124,6 +145,7 @@ export const buscarClinicas = createServerFn({ method: "POST" })
           "places.id,places.displayName,places.formattedAddress,places.location,places.rating,places.nationalPhoneNumber,places.addressComponents",
       },
       body: JSON.stringify(searchBody),
+      signal: AbortSignal.timeout(8_000),
     });
 
     if (!r.ok) {
@@ -150,16 +172,17 @@ export const buscarClinicas = createServerFn({ method: "POST" })
       .filter((p) => /unimed/i.test(p.displayName?.text || "") && p.location)
       .map((p) => {
         const comps = p.addressComponents ?? [];
-        const get = (t: string) =>
-          comps.find((c) => hasType(c, t))?.longText || "";
-        const pUf =
-          comps.find((c) => hasType(c, "administrative_area_level_1"))?.shortText || "";
+        const get = (t: string) => comps.find((c) => hasType(c, t))?.longText || "";
+        const pUf = comps.find((c) => hasType(c, "administrative_area_level_1"))?.shortText || "";
         const pCidade = get("administrative_area_level_2") || get("locality");
         const pl = p.location!;
         return {
           placeId: p.id,
           nome: p.displayName?.text || "",
-          endereco: [get("route"), get("street_number")].filter(Boolean).join(", ") || (p.formattedAddress || ""),
+          endereco:
+            [get("route"), get("street_number")].filter(Boolean).join(", ") ||
+            p.formattedAddress ||
+            "",
           bairro: get("sublocality") || get("sublocality_level_1") || get("political"),
           cidade: pCidade,
           uf: pUf,
@@ -169,8 +192,13 @@ export const buscarClinicas = createServerFn({ method: "POST" })
           location: { lat: pl.latitude, lng: pl.longitude },
         };
       })
-      .filter((u) => !u.cidade || u.cidade.toLowerCase().includes(normCidade) || normCidade.includes(u.cidade.toLowerCase()))
+      .filter(
+        (u) =>
+          !u.cidade ||
+          u.cidade.toLowerCase().includes(normCidade) ||
+          normCidade.includes(u.cidade.toLowerCase()),
+      )
       .sort((a, b) => b.rating - a.rating || a.nome.localeCompare(b.nome, "pt-BR"));
 
-    return { success: true as const, unidades, cidade, uf };
+    return { success: true as const, available: true as const, unidades, cidade, uf };
   });

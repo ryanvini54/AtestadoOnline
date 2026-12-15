@@ -1,28 +1,36 @@
 export type PlanoDias = {
   dias: number;
   preco: number;
-  desconto?: boolean;
 };
 
-/** 1 dia = R$29, 2 dias = R$42 → +R$13 por dia adicional */
-const PRECO_1_DIA = 29;
-const PRECO_EXTRA_DIA = 42 - PRECO_1_DIA;
+const PRECO_1_DIA = 19.9;
+const PRECO_DIA_2_E_3 = 10;
+const PRECO_EXTRA_DIA = 9;
 
 function precoLinear(dias: number) {
-  return PRECO_1_DIA + Math.max(0, dias - 1) * PRECO_EXTRA_DIA;
+  const diasAdicionais = Math.max(0, dias - 1);
+  const primeirosAdicionais = Math.min(diasAdicionais, 2);
+  const adicionaisRestantes = Math.max(0, diasAdicionais - 2);
+  return (
+    PRECO_1_DIA + primeirosAdicionais * PRECO_DIA_2_E_3 + adicionaisRestantes * PRECO_EXTRA_DIA
+  );
 }
 
 export const PLANOS_DIAS: PlanoDias[] = [
   { dias: 1, preco: precoLinear(1) },
-  { dias: 2, preco: precoLinear(2), desconto: true },
+  { dias: 2, preco: precoLinear(2) },
   { dias: 3, preco: precoLinear(3) },
   { dias: 4, preco: precoLinear(4) },
   { dias: 5, preco: precoLinear(5) },
   { dias: 6, preco: precoLinear(6) },
-  { dias: 7, preco: precoLinear(7), desconto: true },
-  { dias: 10, preco: precoLinear(10), desconto: true },
-  { dias: 15, preco: precoLinear(15), desconto: true },
+  { dias: 7, preco: precoLinear(7) },
+  { dias: 10, preco: precoLinear(10) },
+  { dias: 15, preco: precoLinear(15) },
 ];
+
+export const PLANO_MELHOR_CUSTO_DIA = PLANOS_DIAS.reduce((melhor, plano) =>
+  plano.preco / plano.dias < melhor.preco / melhor.dias ? plano : melhor,
+);
 
 export function precoPorDias(dias: number) {
   const d = Math.max(1, Math.floor(dias || 1));
@@ -41,19 +49,19 @@ export function labelDias(dias: number) {
 
 export const ORDER_BUMP_QR = {
   id: "qr",
-  titulo: "Verificação Digital com QR Code",
-  emoji: "🔒",
+  titulo: "Verificação digital por QR Code",
   preco: 9.99,
-  descricao: "QR Code que permite à empresa verificar a autenticidade online. Ideal para RH rigoroso.",
+  descricao:
+    "Compartilhe o código para que a empresa consulte a autenticidade do documento online.",
 } as const;
 
 export const ORDER_BUMP_PACOTE3 = {
   id: "pacote3",
-  titulo: "Pacote 3 Atestados",
-  emoji: "📋",
+  titulo: "Pacote com 3 avaliações",
   preco: 39,
   economia: 19,
-  descricao: "Compre 3 atestados pelo preço de 2. Os créditos ficam salvos na sua conta para usar quando precisar.",
+  descricao:
+    "Três solicitações para usar em outros momentos. Cada atendimento é avaliado individualmente; a emissão não é garantida.",
 } as const;
 
 export function calcularTotalPedido(

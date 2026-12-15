@@ -18,7 +18,9 @@ import {
   adminGerarPdfFinal,
   adminLogin,
   adminMarcarStatus,
+  adminRevogarConsentimento,
 } from "@/lib/admin.functions";
+import { adminCriarLinkSigilo, adminListarLinksSigilo } from "@/lib/sigilo-checkout.functions";
 import { getHospitalById, HOSPITALS } from "@/lib/hospitais";
 import { MOTIVOS_SAUDE } from "@/lib/cid-categorias";
 import { UFS, mascaraCep, mascaraCpf, mascaraTelefone } from "@/lib/funnel-utils";
@@ -29,14 +31,11 @@ import {
   sugerirSlugConvite,
 } from "@/lib/funnel-invite";
 import { adminListarConvites, adminSalvarConvite } from "@/lib/convite.functions";
-import { formatarPreco } from "@/lib/precos-atestado";
+import { formatarPreco, labelDias, precoPorDias } from "@/lib/precos-atestado";
 
 export const Route = createFileRoute("/MfcgzQhVNZkBWLL")({
   head: () => ({
-    meta: [
-      { title: "Admin — Meu Atestado" },
-      { name: "robots", content: "noindex, nofollow" },
-    ],
+    meta: [{ title: "Admin — Meu Atestado" }, { name: "robots", content: "noindex, nofollow" }],
   }),
   component: AdminPage,
 });
@@ -86,14 +85,13 @@ function statusClass(s: string) {
 }
 
 function linkZapLead(lead: Lead) {
-  if (!lead.whatsapp) return null;
+  if (!lead.whatsapp || !lead.recuperacaoConsentida) return null;
   const msg = [
     `Olá ${lead.paciente.split(" ")[0]}!`,
     "",
-    "Aqui é da equipe Meu Atestado.",
-    "Confirmamos seu pedido. Estou enviando agora o PDF final do atestado.",
+    "Aqui é da equipe Meu Atestado. Você iniciou uma solicitação e pode retomá-la quando quiser.",
     "",
-    "Qualquer dúvida, responda por aqui.",
+    "Se precisar de ajuda, responda por aqui.",
   ].join("\n");
   return `https://wa.me/${lead.whatsapp}?text=${encodeURIComponent(msg)}`;
 }
@@ -107,6 +105,7 @@ function LeadDetailModal({
   onMarcarPago,
   onMarcarEntregue,
   onExcluir,
+  onRevogarConsentimento,
 }: {
   lead: Lead;
   busy: boolean;
@@ -116,6 +115,7 @@ function LeadDetailModal({
   onMarcarPago: () => void;
   onMarcarEntregue: () => void;
   onExcluir: () => void;
+  onRevogarConsentimento: () => void;
 }) {
   const zap = linkZapLead(lead);
 
@@ -195,7 +195,10 @@ function LeadDetailModal({
               <p className="mt-1 text-xs text-slate-500">Em {formatarData(lead.ultimaEtapaEm)}</p>
             ) : null}
           </div>
-          <CampoModal label="IP" valor={lead.ip || "—"} mono />
+          <CampoModal
+            label="Contato de recuperação"
+            valor={lead.recuperacaoConsentida ? "Autorizado" : "Não autorizado"}
+          />
           <CampoModal label="ID" valor={lead.id} mono />
         </div>
 
@@ -225,6 +228,15 @@ function LeadDetailModal({
             >
               WhatsApp
             </a>
+          ) : null}
+          {lead.recuperacaoConsentida ? (
+            <button
+              type="button"
+              onClick={onRevogarConsentimento}
+              className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900 hover:bg-amber-100"
+            >
+              Revogar autorização
+            </button>
           ) : null}
           {lead.status !== "pago" && lead.status !== "entregue" ? (
             <button
@@ -260,15 +272,7 @@ function LeadDetailModal({
   );
 }
 
-function CampoModal({
-  label,
-  valor,
-  mono,
-}: {
-  label: string;
-  valor: string;
-  mono?: boolean;
-}) {
+function CampoModal({ label, valor, mono }: { label: string; valor: string; mono?: boolean }) {
   return (
     <div>
       <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">{label}</p>
@@ -296,8 +300,10 @@ function AdminDashboard() {
   const [loadingDash, setLoadingDash] = useState(false);
   const [erro, setErro] = useState("");
   const [busca, setBusca] = useState("");
-  const [filtroStatus, setFiltroStatus] = useState<"todos" | "preview" | "pago" | "entregue">("todos");
-  const [tab, setTab] = useState<"leads" | "link" | "manual" | "acessos">("leads");
+  const [filtroStatus, setFiltroStatus] = useState<"todos" | "preview" | "pago" | "entregue">(
+    "todos",
+  );
+  const [tab, setTab] = useState<"leads" | "link" | "pagamento" | "manual" | "acessos">("leads");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState("");
   const [leadModal, setLeadModal] = useState<Lead | null>(null);
@@ -456,6 +462,32 @@ function AdminDashboard() {
     }
   }
 
+  async function revogarConsentimento(id: string, nome: string) {
+    if (!session) return;
+    const ok = window.confirm(
+      `Revogar a autorização de contato de recuperação de ${nome || "este cliente"}?`,
+    );
+    if (!ok) return;
+    setBusyId(id);
+    setErro("");
+    try {
+      const result = await adminRevogarConsentimento({ data: { session, id } });
+      if (!result.success) {
+        setErro(result.message);
+        return;
+      }
+      setOkMsg("Autorização de recuperação revogada.");
+      await carregar(session);
+      setLeadModal((current) =>
+        current?.id === id ? { ...current, recuperacaoConsentida: false } : current,
+      );
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "Erro ao revogar autorização");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   if (!session) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#0f172a] px-4">
@@ -536,6 +568,11 @@ function AdminDashboard() {
         {dash && "durableStorage" in dash && dash.durableStorage === false ? (
           <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             <strong>Atenção:</strong> Redis ainda não foi detectado neste deploy.
+            <p className="mt-1 text-xs leading-relaxed">
+              Em produção, o Redis mantém dados compartilhados entre instâncias da Vercel. Sem ele,
+              links e registros podem não persistir; limites de login e confirmação de pagamentos
+              também dependem desse armazenamento.
+            </p>
             <ul className="mt-2 list-disc space-y-1 pl-5 text-xs">
               <li>
                 Nomes exatos: <code>UPSTASH_REDIS_REST_URL</code> e{" "}
@@ -553,12 +590,22 @@ function AdminDashboard() {
           </div>
         ) : null}
 
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-8">
           {[
             { l: "Clientes", v: stats?.totalPreviews ?? "—", sub: "registros" },
             { l: "Hoje", v: stats?.previewsHoje ?? "—", sub: "novos" },
             { l: "Pagos", v: stats?.pagos ?? "—", sub: `${stats?.conversaoPct ?? 0}% conv.` },
             { l: "Entregues", v: stats?.entregues ?? "—", sub: "PDF final" },
+            {
+              l: "Sessões",
+              v: stats?.sessoesRastreadas ?? "—",
+              sub: "com consentimento",
+            },
+            {
+              l: "Inativas",
+              v: stats?.sessoesInativas ?? "—",
+              sub: "sem atividade >30 min",
+            },
             {
               l: "Faturamento",
               v: stats ? formatarPreco(stats.faturamentoBruto) : "—",
@@ -571,7 +618,9 @@ function AdminDashboard() {
             },
           ].map((c) => (
             <div key={c.l} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">{c.l}</p>
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                {c.l}
+              </p>
               <p className="mt-1 text-2xl font-bold tabular-nums tracking-tight">
                 {loadingDash ? "…" : c.v}
               </p>
@@ -589,7 +638,10 @@ function AdminDashboard() {
               </div>
               <div className="h-56 w-full">
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={charts.receitaPorDia} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                  <AreaChart
+                    data={charts.receitaPorDia}
+                    margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+                  >
                     <defs>
                       <linearGradient id="fillFat" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="0%" stopColor="#00995D" stopOpacity={0.35} />
@@ -618,7 +670,9 @@ function AdminDashboard() {
             <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="mb-3">
                 <h2 className="text-sm font-bold text-slate-900">Triagem do funil</h2>
-                <p className="text-xs text-slate-500">Acessos por etapa (sintomas → pagamento)</p>
+                <p className="text-xs text-slate-500">
+                  Sessões únicas por etapa, após consentimento
+                </p>
               </div>
               <div className="h-56 w-full">
                 <ResponsiveContainer width="100%" height="100%">
@@ -630,8 +684,7 @@ function AdminDashboard() {
                       formatter={(v: number) => [v, "Acessos"]}
                       labelFormatter={(_, payload) => {
                         const row = payload?.[0]?.payload as
-                          | { label?: string; descricao?: string }
-                          | undefined;
+                          { label?: string; descricao?: string } | undefined;
                         return row?.label
                           ? `${row.label}${row.descricao ? ` — ${row.descricao}` : ""}`
                           : "";
@@ -643,9 +696,60 @@ function AdminDashboard() {
                 </ResponsiveContainer>
               </div>
               <p className="mt-1 text-[11px] text-slate-400">
-                Passe o mouse na barra para ver o nome da página (ex.: 3 = Dados pessoais).
+                Passe o mouse na barra para ver o nome da etapa. Sessões inativas aguardam 30 min.
               </p>
             </div>
+          </div>
+        ) : null}
+
+        {charts ? (
+          <div className="mt-4 grid gap-4 lg:grid-cols-2">
+            <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <h2 className="text-sm font-bold text-slate-900">Origem das sessões</h2>
+              <p className="mt-1 text-xs text-slate-500">
+                UTM ou domínio de referência, sem URL completa
+              </p>
+              {charts.origens.length ? (
+                <ul className="mt-3 space-y-2">
+                  {charts.origens.map((origem) => (
+                    <li
+                      key={origem.origem}
+                      className="flex items-center justify-between gap-3 text-sm"
+                    >
+                      <span className="truncate text-slate-700">{origem.origem}</span>
+                      <strong className="tabular-nums text-slate-900">{origem.sessoes}</strong>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-3 text-sm text-slate-400">
+                  Sem sessões consentidas neste período.
+                </p>
+              )}
+            </section>
+            <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <h2 className="text-sm font-bold text-slate-900">
+                Última etapa das sessões inativas
+              </h2>
+              <p className="mt-1 text-xs text-slate-500">
+                Estimativa baseada em 30 minutos sem atividade; não representa abandono confirmado.
+              </p>
+              {charts.sessoesInativasPorEtapa.length ? (
+                <ul className="mt-3 space-y-2">
+                  {charts.sessoesInativasPorEtapa.map((etapa) => (
+                    <li
+                      key={etapa.etapa}
+                      className="flex items-center justify-between gap-3 text-sm"
+                    >
+                      <span className="truncate text-slate-700">{etapa.label}</span>
+                      <strong className="tabular-nums text-slate-900">{etapa.qtd}</strong>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-3 text-sm text-slate-400">Nenhuma sessão inativa registrada.</p>
+              )}
+            </section>
           </div>
         ) : null}
 
@@ -654,6 +758,7 @@ function AdminDashboard() {
             [
               ["leads", `Clientes (${leads.length})`],
               ["link", "Link cliente"],
+              ["pagamento", "Link pagar"],
               ["manual", "Criar manual"],
               ["acessos", `Triagem (${stats?.totalAcessos ?? 0})`],
             ] as const
@@ -672,6 +777,8 @@ function AdminDashboard() {
         </div>
 
         {tab === "link" && session ? <FormularioLinkCliente session={session} /> : null}
+
+        {tab === "pagamento" && session ? <FormularioLinkPagamento session={session} /> : null}
 
         {tab === "manual" && session ? (
           <FormularioManual
@@ -829,6 +936,9 @@ function AdminDashboard() {
                 onMarcarPago={() => marcar(leadModal.id, "pago")}
                 onMarcarEntregue={() => marcar(leadModal.id, "entregue")}
                 onExcluir={() => excluirLead(leadModal.id, leadModal.paciente)}
+                onRevogarConsentimento={() =>
+                  revogarConsentimento(leadModal.id, leadModal.paciente)
+                }
               />
             ) : null}
           </div>
@@ -839,7 +949,7 @@ function AdminDashboard() {
             <div className="border-b border-slate-100 px-4 py-3">
               <h2 className="text-sm font-bold">Caminho da triagem</h2>
               <p className="text-xs text-slate-500">
-                Clique na linha para ver o nome completo da página (não só /1, /2…).
+                Eventos pseudônimos registrados após consentimento e removidos após 60 dias.
               </p>
             </div>
             <div className="overflow-x-auto">
@@ -849,8 +959,8 @@ function AdminDashboard() {
                     <th className="px-4 py-3 font-semibold">Quando</th>
                     <th className="px-4 py-3 font-semibold">Página / etapa</th>
                     <th className="px-4 py-3 font-semibold">Rota</th>
-                    <th className="px-4 py-3 font-semibold">CPF</th>
-                    <th className="px-4 py-3 font-semibold">IP</th>
+                    <th className="px-4 py-3 font-semibold">Sessão anônima</th>
+                    <th className="px-4 py-3 font-semibold">Origem</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -868,10 +978,10 @@ function AdminDashboard() {
                             </td>
                             <td className="px-4 py-3 font-medium text-slate-900">{a.etapaLabel}</td>
                             <td className="px-4 py-3 font-mono text-xs text-slate-500">{a.path}</td>
-                            <td className="px-4 py-3 text-slate-500">
-                              {a.cpf ? formatarCpf(a.cpf) : "—"}
+                            <td className="px-4 py-3 font-mono text-xs text-slate-500">
+                              {a.sessionHash.slice(0, 10)}
                             </td>
-                            <td className="px-4 py-3 text-slate-500">{a.ip ?? "—"}</td>
+                            <td className="px-4 py-3 text-slate-500">{a.origem}</td>
                           </tr>
                           {aberto ? (
                             <tr className="border-t border-teal-100 bg-slate-50">
@@ -939,7 +1049,7 @@ function parseColaCliente(texto: string) {
       }
     }
     if (!dataNascimento) {
-      const dataMatch = linha.match(/(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}|\d{4}-\d{2}-\d{2})/);
+      const dataMatch = linha.match(/(\d{1,2}[./-]\d{1,2}[./-]\d{4}|\d{4}-\d{2}-\d{2})/);
       if (dataMatch) {
         dataNascimento = normalizarDataNascConvite(dataMatch[1]!);
         continue;
@@ -1022,9 +1132,7 @@ function FormularioLinkCliente({ session }: { session: string }) {
     const hosp = getHospitalById(form.hospitalId)?.name;
     setForm((f) => {
       const nome = p.nome || f.nome;
-      const slug =
-        f.slug.trim() ||
-        sugerirSlugConvite(nome, hosp);
+      const slug = f.slug.trim() || sugerirSlugConvite(nome, hosp);
       return {
         ...f,
         nome,
@@ -1057,8 +1165,7 @@ function FormularioLinkCliente({ session }: { session: string }) {
       return;
     }
     const slug =
-      form.slug.trim() ||
-      sugerirSlugConvite(form.nome, getHospitalById(form.hospitalId)?.name);
+      form.slug.trim() || sugerirSlugConvite(form.nome, getHospitalById(form.hospitalId)?.name);
     if (!slug) {
       setErroLocal("Defina o link amigável (ex: gabriela-teste-upa).");
       return;
@@ -1086,7 +1193,8 @@ function FormularioLinkCliente({ session }: { session: string }) {
         setErroLocal(r.message);
         return;
       }
-      const base = typeof window !== "undefined" ? window.location.origin : "https://meuatestado.xyz";
+      const base =
+        typeof window !== "undefined" ? window.location.origin : "https://meuatestado.xyz";
       const link = montarUrlConviteAmigavel(base, r.slug);
       const zap = mensagemWhatsAppConvite(form.nome, link);
       setForm((f) => ({ ...f, slug: r.slug }));
@@ -1114,7 +1222,11 @@ function FormularioLinkCliente({ session }: { session: string }) {
     const tel = form.telefone.replace(/\D/g, "");
     const wa = tel.length >= 10 ? (tel.startsWith("55") ? tel : `55${tel}`) : "";
     const text = encodeURIComponent(msgZap || mensagemWhatsAppConvite(form.nome, url));
-    window.open(wa ? `https://wa.me/${wa}?text=${text}` : `https://wa.me/?text=${text}`, "_blank", "noopener,noreferrer");
+    window.open(
+      wa ? `https://wa.me/${wa}?text=${text}` : `https://wa.me/?text=${text}`,
+      "_blank",
+      "noopener,noreferrer",
+    );
   }
 
   return (
@@ -1125,8 +1237,8 @@ function FormularioLinkCliente({ session }: { session: string }) {
       <h2 className="text-lg font-bold text-slate-900">Link personalizado pro cliente</h2>
       <p className="mt-1 text-sm text-slate-500">
         Defina um endereço curto (ex:{" "}
-        <span className="font-mono text-slate-700">gabriela-teste-upa</span>) com hospital e dados já
-        preenchidos.
+        <span className="font-mono text-slate-700">gabriela-teste-upa</span>) com hospital e dados
+        já preenchidos.
       </p>
 
       <label className="mt-5 block text-sm font-medium text-slate-700">
@@ -1194,7 +1306,9 @@ function FormularioLinkCliente({ session }: { session: string }) {
               required
             />
           </div>
-          <p className="mt-1 text-xs text-slate-400">Só letras, números e hífen. Pode reusar o mesmo nome pra atualizar.</p>
+          <p className="mt-1 text-xs text-slate-400">
+            Só letras, números e hífen. Pode reusar o mesmo nome pra atualizar.
+          </p>
         </label>
 
         <label className="text-sm font-medium text-slate-700">
@@ -1229,7 +1343,11 @@ function FormularioLinkCliente({ session }: { session: string }) {
 
         <label className="text-sm font-medium text-slate-700">
           UF
-          <select className={fieldClass()} value={form.uf} onChange={(e) => set("uf", e.target.value)}>
+          <select
+            className={fieldClass()}
+            value={form.uf}
+            onChange={(e) => set("uf", e.target.value)}
+          >
             {UFS.map((u) => (
               <option key={u} value={u}>
                 {u}
@@ -1299,7 +1417,9 @@ function FormularioLinkCliente({ session }: { session: string }) {
             </div>
           </div>
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Mensagem</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">
+              Mensagem
+            </p>
             <pre className="mt-1 whitespace-pre-wrap rounded-md bg-white/80 p-3 text-xs text-slate-700">
               {msgZap}
             </pre>
@@ -1309,7 +1429,9 @@ function FormularioLinkCliente({ session }: { session: string }) {
 
       {lista.length > 0 ? (
         <div className="mt-6 border-t border-slate-100 pt-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Links recentes</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+            Links recentes
+          </p>
           <ul className="mt-2 space-y-1.5 text-sm">
             {lista.slice(0, 12).map((it) => (
               <li key={it.slug} className="flex flex-wrap items-center justify-between gap-2">
@@ -1318,7 +1440,9 @@ function FormularioLinkCliente({ session }: { session: string }) {
                   className="font-mono text-[#00995D] hover:underline"
                   onClick={() => {
                     const base =
-                      typeof window !== "undefined" ? window.location.origin : "https://meuatestado.xyz";
+                      typeof window !== "undefined"
+                        ? window.location.origin
+                        : "https://meuatestado.xyz";
                     const link = montarUrlConviteAmigavel(base, it.slug);
                     setUrl(link);
                     setMsgZap(mensagemWhatsAppConvite(it.nome, link));
@@ -1337,7 +1461,343 @@ function FormularioLinkCliente({ session }: { session: string }) {
   );
 }
 
-const MANUAL_INICIAL = {
+type LinkPagamentoResumo = {
+  code: string;
+  createdAt: string;
+  name: string;
+  days: number;
+  amount: number;
+  paymentStatus: "pending" | "paid";
+  paidAt?: string;
+};
+
+const LINK_PAGAMENTO_INICIAL = {
+  nome: "",
+  cpf: "",
+  whatsapp: "",
+  dias: "1",
+  valor: "",
+  uf: "SP",
+};
+
+function FormularioLinkPagamento({ session }: { session: string }) {
+  const [form, setForm] = useState(LINK_PAGAMENTO_INICIAL);
+  const [lista, setLista] = useState<LinkPagamentoResumo[]>([]);
+  const [linkPronto, setLinkPronto] = useState<LinkPagamentoResumo | null>(null);
+  const [erroLocal, setErroLocal] = useState("");
+  const [copiado, setCopiado] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const dias = Math.min(365, Math.max(1, Number(form.dias) || 1));
+  const valorInformado = Number(form.valor.replace(",", "."));
+  const valor =
+    form.valor.trim() && Number.isFinite(valorInformado) && valorInformado > 0
+      ? valorInformado
+      : precoPorDias(dias);
+
+  useEffect(() => {
+    let active = true;
+    void adminListarLinksSigilo({ data: { session } })
+      .then((result) => {
+        if (!active) return;
+        if (result.success) setLista(result.items);
+        else setErroLocal(result.message);
+      })
+      .catch((error) => {
+        if (active) {
+          setErroLocal(
+            error instanceof Error ? error.message : "Não foi possível carregar os links.",
+          );
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [session]);
+
+  async function copiar(text: string, code: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiado(code);
+      window.setTimeout(() => setCopiado(""), 2000);
+    } catch {
+      setErroLocal("Não foi possível copiar. Selecione o endereço e copie manualmente.");
+    }
+  }
+
+  async function gerar(e: React.FormEvent) {
+    e.preventDefault();
+    setErroLocal("");
+    setLinkPronto(null);
+    const valorOverride = form.valor.trim() ? Number(form.valor.replace(",", ".")) : undefined;
+    if (valorOverride !== undefined && !Number.isFinite(valorOverride)) {
+      setErroLocal(
+        "Informe um valor válido ou deixe o campo em branco para usar o cálculo por dias.",
+      );
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const result = await adminCriarLinkSigilo({
+        data: {
+          session,
+          nome: form.nome,
+          cpf: form.cpf,
+          whatsapp: form.whatsapp,
+          dias,
+          ...(valorOverride !== undefined ? { valor: valorOverride } : {}),
+          uf: form.uf,
+        },
+      });
+      if (!result.success) {
+        setErroLocal(result.message);
+        return;
+      }
+
+      setLinkPronto(result.record);
+      const latest = await adminListarLinksSigilo({ data: { session } });
+      if (latest.success) setLista(latest.items);
+      setForm((current) => ({ ...LINK_PAGAMENTO_INICIAL, dias: current.dias, uf: current.uf }));
+    } catch (error) {
+      setErroLocal(error instanceof Error ? error.message : "Não foi possível gerar o link.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function urlCurta(code: string) {
+    return `${window.location.origin}/pagar/${code}`;
+  }
+
+  return (
+    <form
+      onSubmit={(e) => void gerar(e)}
+      className="mt-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
+    >
+      <h2 className="text-lg font-bold text-slate-900">Link de pagamento</h2>
+      <p className="mt-1 text-sm text-slate-500">
+        Gere um link curto para compartilhar. Ao abrir, o cliente será encaminhado ao checkout
+        hospedado da SigiloPay.
+      </p>
+
+      <div className="mt-5 grid gap-4 sm:grid-cols-2">
+        <label className="text-sm font-medium text-slate-700 sm:col-span-2">
+          Nome
+          <input
+            className={fieldClass()}
+            value={form.nome}
+            onChange={(e) => setForm((current) => ({ ...current, nome: e.target.value }))}
+            autoComplete="name"
+            required
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          CPF
+          <input
+            className={fieldClass()}
+            value={form.cpf}
+            onChange={(e) =>
+              setForm((current) => ({ ...current, cpf: mascaraCpf(e.target.value) }))
+            }
+            inputMode="numeric"
+            autoComplete="off"
+            required
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          WhatsApp (opcional)
+          <input
+            className={fieldClass()}
+            value={form.whatsapp}
+            onChange={(e) =>
+              setForm((current) => ({ ...current, whatsapp: mascaraTelefone(e.target.value) }))
+            }
+            inputMode="tel"
+            autoComplete="tel"
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          Dias
+          <input
+            className={fieldClass()}
+            type="number"
+            min={1}
+            max={365}
+            step={1}
+            value={form.dias}
+            onChange={(e) => setForm((current) => ({ ...current, dias: e.target.value }))}
+            required
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          Valor (R$) — opcional
+          <input
+            className={fieldClass()}
+            type="number"
+            min={0.01}
+            step={0.01}
+            value={form.valor}
+            onChange={(e) => setForm((current) => ({ ...current, valor: e.target.value }))}
+            placeholder={precoPorDias(dias).toFixed(2)}
+          />
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          UF
+          <select
+            className={fieldClass()}
+            value={form.uf}
+            onChange={(e) => setForm((current) => ({ ...current, uf: e.target.value }))}
+          >
+            {UFS.map((uf) => (
+              <option key={uf} value={uf}>
+                {uf}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="text-sm font-medium text-slate-700">
+          Conta de pagamento
+          <input className={fieldClass()} value="SigiloPay" readOnly />
+        </label>
+      </div>
+
+      <div className="mt-4 rounded-xl border border-emerald-100 bg-emerald-50/70 px-3 py-3 text-sm text-slate-700">
+        Resumo: <strong>{labelDias(dias)}</strong> · <strong>{formatarPreco(valor)}</strong> ·{" "}
+        SigiloPay
+      </div>
+      <p className="mt-2 text-xs leading-relaxed text-slate-500">
+        Sem valor personalizado, usamos o cálculo atual por dias. O CPF é enviado à SigiloPay para
+        preencher o checkout e não é guardado na lista de links. O pagamento cobre uma avaliação
+        profissional; não garante emissão de documento.
+      </p>
+
+      {erroLocal ? (
+        <p
+          role="alert"
+          className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+        >
+          {erroLocal}
+        </p>
+      ) : null}
+
+      <button
+        type="submit"
+        disabled={busy}
+        className="mt-4 rounded-lg bg-[#00995D] px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50"
+      >
+        {busy ? "Criando checkout…" : "Gerar link curto"}
+      </button>
+
+      {linkPronto ? (
+        <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50/60 p-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">
+            Link pronto
+          </p>
+          <p className="mt-1 break-all font-mono text-sm text-slate-800">
+            {urlCurta(linkPronto.code)}
+          </p>
+          <p className="mt-1 text-xs text-slate-600">
+            {linkPronto.name} · {labelDias(linkPronto.days)} · {formatarPreco(linkPronto.amount)}
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void copiar(urlCurta(linkPronto.code), "novo")}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
+            >
+              {copiado === "novo" ? "Copiado!" : "Copiar link"}
+            </button>
+            <a
+              href={urlCurta(linkPronto.code)}
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-50"
+            >
+              Abrir checkout
+            </a>
+          </div>
+        </div>
+      ) : null}
+
+      {lista.length > 0 ? (
+        <div className="mt-6 border-t border-slate-100 pt-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+            Links recentes
+          </p>
+          <ul className="mt-2 divide-y divide-slate-100">
+            {lista.map((item) => (
+              <li
+                key={item.code}
+                className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-medium text-slate-800">{item.name}</p>
+                  <p className="text-xs text-slate-500">
+                    {labelDias(item.days)} · {formatarPreco(item.amount)} ·{" "}
+                    {new Date(item.createdAt).toLocaleDateString("pt-BR")}
+                  </p>
+                  <p
+                    className={
+                      item.paymentStatus === "paid"
+                        ? "text-xs font-semibold text-emerald-700"
+                        : "text-xs text-amber-700"
+                    }
+                  >
+                    {item.paymentStatus === "paid"
+                      ? "Pagamento confirmado"
+                      : "Aguardando pagamento"}
+                  </p>
+                  <p className="break-all font-mono text-xs text-slate-500">
+                    {urlCurta(item.code)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void copiar(urlCurta(item.code), item.code)}
+                  className="shrink-0 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50"
+                >
+                  {copiado === item.code ? "Copiado!" : "Copiar"}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </form>
+  );
+}
+
+type ModeloPdfManual = "hospital" | "meuatestado";
+
+const MANUAL_INICIAL: {
+  modeloPdf: ModeloPdfManual;
+  hospitalId: string;
+  nome: string;
+  cpf: string;
+  telefone: string;
+  email: string;
+  dataNascimento: string;
+  motivoId: string;
+  dataInicio: string;
+  diasAfastamento: number;
+  horaChegada: string;
+  rua: string;
+  numero: string;
+  cep: string;
+  cidade: string;
+  uf: string;
+  clinicaNome: string;
+  clinicaEndereco: string;
+} = {
+  modeloPdf: "hospital",
   hospitalId: HOSPITALS[0]?.id ?? "",
   nome: "",
   cpf: "",
@@ -1356,6 +1816,23 @@ const MANUAL_INICIAL = {
   clinicaNome: "",
   clinicaEndereco: "",
 };
+
+const MODELOS_PDF_MANUAL: {
+  id: ModeloPdfManual;
+  title: string;
+  description: string;
+}[] = [
+  {
+    id: "hospital",
+    title: "Modelo 1 — Hospital",
+    description: "Mantém o fundo e a identidade visual atuais.",
+  },
+  {
+    id: "meuatestado",
+    title: "Modelo 2 — Meu Atestado",
+    description: "Mesmo conteúdo, com fundo personalizado da nossa marca.",
+  },
+];
 
 function fieldClass() {
   return "mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[#00995D]/30";
@@ -1387,6 +1864,7 @@ function FormularioManual({
       const r = await adminCriarManual({
         data: {
           session,
+          modeloPdf: form.modeloPdf,
           hospitalId: form.hospitalId,
           nome: form.nome,
           cpf: form.cpf,
@@ -1440,6 +1918,37 @@ function FormularioManual({
       </p>
 
       <div className="mt-5 grid gap-4 sm:grid-cols-2">
+        <fieldset className="sm:col-span-2">
+          <legend className="text-sm font-semibold text-slate-700">Modelo do documento</legend>
+          <div className="mt-2 grid gap-3 md:grid-cols-2">
+            {MODELOS_PDF_MANUAL.map((modelo) => (
+              <label
+                key={modelo.id}
+                className={`flex cursor-pointer gap-3 rounded-xl border p-3 transition ${
+                  form.modeloPdf === modelo.id
+                    ? "border-[#00995D] bg-emerald-50"
+                    : "border-slate-200 bg-white hover:bg-slate-50"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="modeloPdf"
+                  value={modelo.id}
+                  checked={form.modeloPdf === modelo.id}
+                  onChange={() => set("modeloPdf", modelo.id)}
+                  className="mt-1 accent-[#00995D]"
+                />
+                <span>
+                  <strong className="block text-sm text-slate-800">{modelo.title}</strong>
+                  <span className="mt-1 block text-xs leading-relaxed text-slate-500">
+                    {modelo.description}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
         <label className="text-sm font-medium text-slate-700 sm:col-span-2">
           Hospital / unidade
           <select

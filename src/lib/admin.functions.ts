@@ -1,20 +1,21 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestUrl } from "@tanstack/react-start/server";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { buildAtestadoPdfBytes } from "./atestado-pdf.ts";
 import {
   atualizarSolicitacao,
   buscarSolicitacao,
-  criarSessaoAdmin,
   excluirSolicitacao,
   listarAcessos,
   listarSolicitacoes,
   registrarAcesso,
-  salvarLeadParcial,
   salvarSolicitacao,
+  removerEventosAnalyticsSession,
+  revogarConsentimentoRecuperacao,
   validarSessaoAdmin,
-  verificarSenhaAdmin,
 } from "./admin-store.ts";
+import { loginAdmin } from "./admin-auth.ts";
 import { getHospitalById } from "./hospitais.ts";
 import { clientMeta } from "./request-meta.ts";
 import { CID_REGEX, normalizarCid } from "./cid-opcoes.ts";
@@ -42,10 +43,7 @@ function bytesToDataUrl(bytes: Uint8Array) {
 export const adminLogin = createServerFn({ method: "POST" })
   .validator((d: unknown) => z.object({ senha: z.string().min(1) }).parse(d))
   .handler(async ({ data }) => {
-    if (!verificarSenhaAdmin(data.senha)) {
-      return { success: false as const, message: "Senha incorreta" };
-    }
-    return { success: true as const, session: criarSessaoAdmin() };
+    return loginAdmin(data.senha, clientMeta().ip || "unknown");
   });
 
 export const adminDashboard = createServerFn({ method: "POST" })
@@ -60,7 +58,7 @@ export const adminDashboard = createServerFn({ method: "POST" })
     }
     const [solicitacoes, acessos, pagamentos] = await Promise.all([
       listarSolicitacoes(),
-      listarAcessos(400),
+      listarAcessos(20_000),
       listarPagamentos(),
     ]);
     const hoje = new Date().toISOString().slice(0, 10);
@@ -106,11 +104,17 @@ export const adminDashboard = createServerFn({ method: "POST" })
       });
     }
 
-    const funilCounts = new Map<number, number>();
-    for (let n = 1; n <= 10; n++) funilCounts.set(n, 0);
+    const funilSessions = new Map<number, Set<string>>();
+    for (let n = 1; n <= 10; n++) funilSessions.set(n, new Set());
+    const ultimaEtapaPorSessao = new Map<string, (typeof acessos)[number]>();
+    const origensPorSessao = new Map<string, string>();
     for (const a of acessos) {
       const n = Number(a.step) || numeroEtapaDePath(a.path);
-      if (n && n >= 1 && n <= 10) funilCounts.set(n, (funilCounts.get(n) || 0) + 1);
+      if (n && n >= 1 && n <= 10) funilSessions.get(n)?.add(a.sessionHash);
+      if (!ultimaEtapaPorSessao.has(a.sessionHash)) ultimaEtapaPorSessao.set(a.sessionHash, a);
+      const source =
+        [a.utmSource, a.utmMedium, a.utmCampaign].filter(Boolean).join(" / ") || "Direto";
+      if (!origensPorSessao.has(a.sessionHash)) origensPorSessao.set(a.sessionHash, source);
     }
     const funil = Array.from({ length: 10 }, (_, i) => {
       const etapa = i + 1;
@@ -118,29 +122,36 @@ export const adminDashboard = createServerFn({ method: "POST" })
         etapa,
         label: ETAPAS_FUNIL[etapa]?.titulo ?? `Etapa ${etapa}`,
         descricao: ETAPAS_FUNIL[etapa]?.descricao ?? "",
-        acessos: funilCounts.get(etapa) || 0,
+        acessos: funilSessions.get(etapa)?.size || 0,
       };
     });
 
-    const abandonos = solicitacoes
-      .filter((s) => s.status === "preview")
-      .reduce(
-        (acc, s) => {
-          const n = Number(s.ultimaEtapa) || 0;
-          if (n >= 1 && n <= 10) acc[n] = (acc[n] || 0) + 1;
-          return acc;
-        },
-        {} as Record<number, number>,
-      );
+    const inativasPorEtapa = new Map<number, number>();
+    const limiteInatividade = Date.now() - 30 * 60 * 1000;
+    for (const acesso of ultimaEtapaPorSessao.values()) {
+      const etapa = Number(acesso.step) || numeroEtapaDePath(acesso.path);
+      if (
+        etapa !== null &&
+        etapa >= 1 &&
+        etapa < 10 &&
+        Date.parse(acesso.em) <= limiteInatividade
+      ) {
+        inativasPorEtapa.set(etapa, (inativasPorEtapa.get(etapa) || 0) + 1);
+      }
+    }
+
+    const origens = new Map<string, number>();
+    for (const source of origensPorSessao.values()) {
+      origens.set(source, (origens.get(source) || 0) + 1);
+    }
+    const sessoesInativas = Array.from(inativasPorEtapa.values()).reduce(
+      (total, count) => total + count,
+      0,
+    );
 
     const resumo = solicitacoes.map((s) => {
       const tel = (s.telefone || "").replace(/\D/g, "");
-      const wa =
-        tel.length >= 10
-          ? tel.startsWith("55")
-            ? tel
-            : `55${tel}`
-          : "";
+      const wa = tel.length >= 10 ? (tel.startsWith("55") ? tel : `55${tel}`) : "";
       const etapaNum = Number(s.ultimaEtapa) || null;
       return {
         id: s.id,
@@ -162,19 +173,22 @@ export const adminDashboard = createServerFn({ method: "POST" })
         valor: precoPorDias(s.diasAfastamento || 1),
         valorFormatado: formatarPreco(precoPorDias(s.diasAfastamento || 1)),
         validacaoUrl: s.validacaoUrl,
-        ip: s.ip,
         entregueEm: s.entregueEm,
         pdfFinalGeradoEm: s.pdfFinalGeradoEm,
         temPdf: Boolean(s.tokenValidacao && s.input?.cid),
         ultimaEtapa: s.ultimaEtapa || null,
         ultimaEtapaLabel: labelEtapaFunil(s.ultimaEtapa),
-        ultimaEtapaDescricao: etapaNum && ETAPAS_FUNIL[etapaNum] ? ETAPAS_FUNIL[etapaNum].descricao : "",
+        ultimaEtapaDescricao:
+          etapaNum && ETAPAS_FUNIL[etapaNum] ? ETAPAS_FUNIL[etapaNum].descricao : "",
         ultimaEtapaEm: s.ultimaEtapaEm || null,
+        recuperacaoConsentida: Boolean(s.recuperacaoConsentidaEm),
+        recuperacaoConsentidaEm: s.recuperacaoConsentidaEm || null,
       };
     });
 
     const acessosResumo = acessos.map((a) => ({
       ...a,
+      origem: [a.utmSource, a.utmMedium, a.utmCampaign].filter(Boolean).join(" / ") || "Direto",
       etapaLabel: labelEtapaFunil(a.step, a.path),
       etapaDescricao:
         (Number(a.step) && ETAPAS_FUNIL[Number(a.step)]?.descricao) ||
@@ -192,6 +206,8 @@ export const adminDashboard = createServerFn({ method: "POST" })
         pagos,
         entregues,
         totalAcessos: acessos.length,
+        sessoesRastreadas: ultimaEtapaPorSessao.size,
+        sessoesInativas,
         comPrevia,
         pedidosPixPagos: pagosPix.length,
         faturamentoBruto: Math.round((faturamentoBruto || receitaEstimadaLeads) * 100) / 100,
@@ -203,14 +219,17 @@ export const adminDashboard = createServerFn({ method: "POST" })
       charts: {
         receitaPorDia,
         funil,
-        abandonosPorEtapa: Object.entries(abandonos).map(([etapa, qtd]) => ({
-          etapa: Number(etapa),
-          label: ETAPAS_FUNIL[Number(etapa)]?.titulo ?? `Etapa ${etapa}`,
+        sessoesInativasPorEtapa: Array.from(inativasPorEtapa, ([etapa, qtd]) => ({
+          etapa,
+          label: ETAPAS_FUNIL[etapa]?.titulo ?? `Etapa ${etapa}`,
           qtd,
         })),
+        origens: Array.from(origens, ([origem, sessoes]) => ({ origem, sessoes }))
+          .sort((a, b) => b.sessoes - a.sessoes)
+          .slice(0, 10),
       },
       solicitacoes: resumo,
-      acessos: acessosResumo,
+      acessos: acessosResumo.slice(0, 400),
     };
   });
 
@@ -297,51 +316,64 @@ export const adminExcluirLead = createServerFn({ method: "POST" })
     return { success: true as const };
   });
 
+export const adminRevogarConsentimento = createServerFn({ method: "POST" })
+  .validator((d: unknown) =>
+    z.object({ session: z.string().min(1), id: z.string().min(1) }).parse(d),
+  )
+  .handler(async ({ data }) => {
+    exigirSessao(data.session);
+    const ok = await revogarConsentimentoRecuperacao(data.id);
+    if (!ok) {
+      return {
+        success: false as const,
+        message: "Lead não encontrado ou sem autorização de recuperação ativa.",
+      };
+    }
+    return { success: true as const };
+  });
+
 export const adminRegistrarAcesso = createServerFn({ method: "POST" })
   .validator((d: unknown) =>
     z
       .object({
-        path: z.string().min(1).max(200),
-        step: z.string().optional(),
-        cpf: z.string().optional(),
+        step: z.number().int().min(1).max(10),
+        sessionId: z.string().uuid(),
+        utmSource: z
+          .string()
+          .max(80)
+          .regex(/^[a-zA-Z0-9._ -]*$/)
+          .optional(),
+        utmMedium: z
+          .string()
+          .max(80)
+          .regex(/^[a-zA-Z0-9._ -]*$/)
+          .optional(),
+        utmCampaign: z
+          .string()
+          .max(80)
+          .regex(/^[a-zA-Z0-9._ -]*$/)
+          .optional(),
       })
       .parse(d),
   )
   .handler(async ({ data }) => {
-    const meta = clientMeta();
+    const sessionHash = createHash("sha256").update(data.sessionId).digest("hex");
     await registrarAcesso({
-      path: data.path,
-      step: data.step,
-      cpf: data.cpf,
-      ip: meta.ip,
-      userAgent: meta.userAgent,
+      path: "/solicitar-atestado",
+      step: String(data.step),
+      sessionHash,
+      utmSource: data.utmSource,
+      utmMedium: data.utmMedium,
+      utmCampaign: data.utmCampaign,
     });
     return { success: true as const };
   });
 
-export const adminCapturarLead = createServerFn({ method: "POST" })
-  .validator((d: unknown) =>
-    z
-      .object({
-        nome: z.string().min(1),
-        cpf: z.string().min(11),
-        telefone: z.string().min(10),
-        email: z.string().optional().default(""),
-        hospitalId: z.string().optional().default(""),
-      })
-      .parse(d),
-  )
+export const adminRemoverSessaoAnalytics = createServerFn({ method: "POST" })
+  .validator((d: unknown) => z.object({ sessionId: z.string().uuid() }).parse(d))
   .handler(async ({ data }) => {
-    const meta = clientMeta();
-    await salvarLeadParcial({
-      paciente: data.nome,
-      cpf: data.cpf,
-      telefone: data.telefone,
-      email: data.email,
-      hospitalId: data.hospitalId,
-      ip: meta.ip,
-      userAgent: meta.userAgent,
-    });
+    const sessionHash = createHash("sha256").update(data.sessionId).digest("hex");
+    await removerEventosAnalyticsSession(sessionHash);
     return { success: true as const };
   });
 
@@ -365,6 +397,7 @@ function origemPublica() {
 
 const manualSchema = z.object({
   session: z.string().min(1),
+  modeloPdf: z.enum(["hospital", "meuatestado"]).optional().default("hospital"),
   hospitalId: z.string().min(1),
   nome: z.string().min(2),
   cpf: z.string().min(11),
@@ -408,11 +441,11 @@ export const adminCriarManual = createServerFn({ method: "POST" })
     const clinicaNome =
       data.clinicaNome.trim() ||
       (hospital.layout === "unimed" ? `Unimed ${data.cidade.trim()}` : hospital.name);
-    const clinicaEndereco =
-      data.clinicaEndereco.trim() || `Centro, ${data.cidade.trim()} - ${uf}`;
+    const clinicaEndereco = data.clinicaEndereco.trim() || `Centro, ${data.cidade.trim()} - ${uf}`;
 
     const input = {
       hospitalId: data.hospitalId,
+      modeloPdf: data.modeloPdf,
       tipoAtestado: data.tipoAtestado,
       cid: data.cid,
       doenca: data.doenca,

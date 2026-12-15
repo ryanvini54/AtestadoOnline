@@ -14,8 +14,7 @@ import "@fontsource/plus-jakarta-sans/400.css";
 import "@fontsource/plus-jakarta-sans/500.css";
 import "@fontsource/plus-jakarta-sans/600.css";
 import "@fontsource/plus-jakarta-sans/700.css";
-import { reportLovableError } from "../lib/lovable-error-reporting";
-import { TrackingPixels } from "../lib/tracking-pixels";
+import { AnalyticsConsentPrompt, TrackingPixels } from "../lib/tracking-pixels";
 import { WhatsAppFloatingButton } from "../components/WhatsAppFloatingButton";
 
 function NotFoundComponent() {
@@ -26,8 +25,7 @@ function NotFoundComponent() {
         <h2 className="mt-4 text-xl font-semibold text-foreground">Página não encontrada</h2>
         <div className="mt-6">
           <Link
-            to="/solicitar-atestado/$step"
-            params={{ step: "1" }}
+            to="/solicitar-atestado"
             className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90"
           >
             Ir para o início
@@ -41,9 +39,6 @@ function NotFoundComponent() {
 function ErrorComponent({ error, reset }: { error: unknown; reset: () => void }) {
   console.error(error);
   const router = useRouter();
-  useEffect(() => {
-    reportLovableError(error, { boundary: "tanstack_root_error_component" });
-  }, [error]);
   useEffect(() => {
     const msg = error instanceof Error ? error.message : String(error ?? "");
     if (
@@ -89,8 +84,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { charSet: "utf-8" },
       {
         name: "viewport",
-        content:
-          "width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover",
+        content: "width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover",
       },
       { name: "color-scheme", content: "light only" },
       { name: "format-detection", content: "telephone=no" },
@@ -121,7 +115,8 @@ function RootShell({ children }: { children: ReactNode }) {
       <head>
         <HeadContent />
       </head>
-      <body className="antialiased">{children}
+      <body className="antialiased">
+        {children}
         <Scripts />
       </body>
     </html>
@@ -135,6 +130,7 @@ function RootComponent() {
       <TrackingPixels />
       <Outlet />
       <WhatsAppFloatingButton />
+      <AnalyticsConsentPrompt />
     </QueryClientProvider>
   );
 }
