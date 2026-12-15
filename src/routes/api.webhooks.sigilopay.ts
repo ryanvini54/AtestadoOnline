@@ -5,6 +5,9 @@ import { readEnv } from "@/lib/env";
 import { marcarPagoPorCpf } from "@/lib/admin-store";
 import {
   acquirePagamentoConfirmationLock,
+  atualizarPagamento,
+  buscarPagamentoPorOrder,
+  buscarPagamentoPorTxn,
   releasePagamentoConfirmationLock,
 } from "@/lib/pagamento-store";
 import { readBoundedWebhookBody } from "@/lib/payment-webhook-security";
@@ -15,6 +18,7 @@ import {
   verifySigiloWebhookToken,
   type SigiloWebhookTransaction,
 } from "@/lib/sigilo-webhook";
+import { enviarPedidoUtmify, toUtmifyUtc } from "@/lib/utmify";
 
 const MAX_BODY_BYTES = 1_000_000;
 
@@ -35,13 +39,95 @@ function normalizeDate(value: unknown): string | undefined {
   return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : undefined;
 }
 
+async function processarPagamentoDireto(
+  transactionId: string,
+  identifier: string,
+  verifiedTransaction: SigiloWebhookTransaction,
+  clientCpf: string,
+) {
+  let reg = identifier ? await buscarPagamentoPorOrder(identifier) : null;
+  if (!reg) reg = await buscarPagamentoPorTxn(transactionId);
+  if (!reg) return jsonResponse({ ok: false, missing: true }, 404);
+
+  if (reg.status === "paid") return jsonResponse({ ok: true, already: true }, 200);
+
+  const lockToken = await acquirePagamentoConfirmationLock(reg.orderId);
+  if (!lockToken) return jsonResponse({ ok: true, duplicate: true }, 200);
+  const lockedOrderId = reg.orderId;
+
+  try {
+    reg = await buscarPagamentoPorOrder(lockedOrderId);
+    if (!reg) return jsonResponse({ ok: false, missing: true }, 404);
+    if (reg.status === "paid") return jsonResponse({ ok: true, already: true }, 200);
+
+    if (!isVerifiedSigiloPaidTransaction(reg.transactionId, reg.amountCents, verifiedTransaction)) {
+      console.error("[webhook/sigilopay] pix direto divergente");
+      return jsonResponse({ ok: false }, 409);
+    }
+
+    const paidAt = normalizeDate(verifiedTransaction.payedAt) ?? new Date().toISOString();
+    const updated = await atualizarPagamento(reg.orderId, {
+      status: "paid",
+      paidAt,
+      paidAtUtc: toUtmifyUtc(paidAt),
+    });
+    if (!updated) return jsonResponse({ ok: false, missing: true }, 404);
+
+    try {
+      await enviarPedidoUtmify(
+        {
+          orderId: updated.orderId,
+          status: "paid",
+          createdAtUtc: updated.createdAtUtc,
+          approvedDateUtc: toUtmifyUtc(paidAt),
+          customer: {
+            name: updated.customer.name,
+            email: updated.customer.email,
+            phone: updated.customer.phone,
+            document: updated.customer.document,
+            ip: updated.customer.ip,
+          },
+          products: updated.products,
+          tracking: updated.tracking,
+          totalPriceInCents: updated.amountCents,
+          gatewayFeeInCents: Math.round((updated.feeAmount || 0) * 100),
+          userCommissionInCents: Math.round((updated.netAmount || updated.amount) * 100),
+        },
+        updated.analyticsConsent === true,
+      );
+    } catch (error) {
+      console.error("[webhook/sigilopay] envio Utmify falhou", error);
+    }
+
+    const doc = (cpfValido(clientCpf) ? clientCpf : updated.customer.document).replace(/\D/g, "");
+    if (doc.length === 11) {
+      try {
+        await marcarPagoPorCpf(doc);
+      } catch (error) {
+        console.error("[webhook/sigilopay] marcar admin falhou", error);
+      }
+    }
+
+    return jsonResponse({ ok: true }, 200);
+  } finally {
+    try {
+      await releasePagamentoConfirmationLock(lockedOrderId, lockToken);
+    } catch (error) {
+      console.error(
+        "[webhook/sigilopay] liberar idempotência falhou",
+        error instanceof Error ? error.name : "erro desconhecido",
+      );
+    }
+  }
+}
+
 export const Route = createFileRoute("/api/webhooks/sigilopay")({
   server: {
     handlers: {
       POST: async ({ request }) => {
         const token = readEnv("SIGILOPAY_WEBHOOK_TOKEN");
         if (!sigiloWebhookTokenConfigured(token)) {
-          console.error("[webhook/sigilopay] SIGILOPAY_WEBHOOK_TOKEN ausente ou fraco");
+          console.error("[webhook/sigilopay] SIGILOPAY_WEBHOOK_TOKEN ausente ou fraca");
           return jsonResponse({ ok: false }, 503);
         }
 
@@ -66,19 +152,15 @@ export const Route = createFileRoute("/api/webhooks/sigilopay")({
         }
 
         const transaction = payload.transaction;
-        const trackProps = payload.trackProps;
-        if (!isRecord(transaction) || !isRecord(trackProps)) {
-          console.error("[webhook/sigilopay] evento pago sem transação ou trackProps");
+        const trackProps = isRecord(payload.trackProps) ? payload.trackProps : null;
+        if (!isRecord(transaction)) {
+          console.error("[webhook/sigilopay] evento pago sem transação");
           return jsonResponse({ ok: false }, 400);
         }
 
         const transactionId = typeof transaction.id === "string" ? transaction.id.trim() : "";
-        const code =
-          typeof trackProps.admin_payment_link_id === "string"
-            ? trackProps.admin_payment_link_id
-            : "";
-        if (!transactionId || transactionId.length > 200 || !/^[A-Za-z0-9_-]{12}$/.test(code)) {
-          console.error("[webhook/sigilopay] identificador de transação ou link inválido");
+        if (!transactionId || transactionId.length > 200) {
+          console.error("[webhook/sigilopay] identificador de transação inválido");
           return jsonResponse({ ok: false }, 400);
         }
 
@@ -86,14 +168,51 @@ export const Route = createFileRoute("/api/webhooks/sigilopay")({
           id: transactionId,
           status: typeof transaction.status === "string" ? transaction.status : "",
           originalAmount:
-            typeof transaction.originalAmount === "number" ? transaction.originalAmount : NaN,
+            typeof transaction.originalAmount === "number"
+              ? transaction.originalAmount
+              : typeof transaction.amount === "number"
+                ? transaction.amount
+                : NaN,
           originalCurrency:
-            typeof transaction.originalCurrency === "string" ? transaction.originalCurrency : "",
+            typeof transaction.originalCurrency === "string"
+              ? transaction.originalCurrency
+              : typeof transaction.currency === "string"
+                ? transaction.currency
+                : "",
           currency: typeof transaction.currency === "string" ? transaction.currency : "",
           payedAt: typeof transaction.payedAt === "string" ? transaction.payedAt : null,
         };
 
+        const client = isRecord(payload.client) ? payload.client : null;
+        const cpf = typeof client?.cpf === "string" ? client.cpf.replace(/\D/g, "") : "";
+        const code =
+          trackProps && typeof trackProps.admin_payment_link_id === "string"
+            ? trackProps.admin_payment_link_id
+            : "";
+
         try {
+          // Fluxo 1: Pix direto (/gateway/pix/receive)
+          if (!code) {
+            const identifier =
+              (typeof transaction.identifier === "string" && transaction.identifier.trim()) ||
+              (trackProps &&
+                typeof trackProps.order_id === "string" &&
+                trackProps.order_id.trim()) ||
+              "";
+            return await processarPagamentoDireto(
+              transactionId,
+              identifier,
+              verifiedTransaction,
+              cpf,
+            );
+          }
+
+          // Fluxo 2: Link de pagamento hospedado (/pagar/$code)
+          if (!/^[A-Za-z0-9_-]{12}$/.test(code)) {
+            console.error("[webhook/sigilopay] identificador de link inválido");
+            return jsonResponse({ ok: false }, 400);
+          }
+
           const record = await buscarCheckoutLink(code);
           if (!record) return jsonResponse({ ok: false, missing: true }, 404);
 
@@ -129,8 +248,6 @@ export const Route = createFileRoute("/api/webhooks/sigilopay")({
             const updated = await marcarCheckoutLinkPago(code, transactionId, paidAt);
             if (!updated) return jsonResponse({ ok: false, missing: true }, 404);
 
-            const client = isRecord(payload.client) ? payload.client : null;
-            const cpf = typeof client?.cpf === "string" ? client.cpf.replace(/\D/g, "") : "";
             if (cpfValido(cpf)) {
               const solicitacao = await marcarPagoPorCpf(cpf);
               if (!solicitacao) {

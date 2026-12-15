@@ -3594,3 +3594,185 @@
     font-size: 11.5px;
   }
 }
+
+/* Tela de carregamento animada (emissão da prévia) */
+.funnel-emit-card {
+  width: 100%;
+  max-width: 400px;
+  overflow: hidden;
+  border: 1px solid #d5ecdf;
+  border-radius: 26px;
+  background: #fff;
+  box-shadow: 0 24px 60px rgba(17, 96, 68, 0.22);
+  animation: funnel-fade-up 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.funnel-emit-hero {
+  height: 56px;
+  background:
+    radial-gradient(circle at 18% 40%, rgba(255, 255, 255, 0.55) 0 12%, transparent 13%),
+    radial-gradient(circle at 86% 32%, rgba(255, 255, 255, 0.45) 0 16%, transparent 17%),
+    linear-gradient(135deg, #c9f2dc 0%, #eafaf1 52%, #a7e6c6 100%);
+  position: relative;
+}
+
+.funnel-emit-hero::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 100%;
+  height: 18px;
+  transform: translateX(-50%);
+  border-radius: 20px 20px 0 0;
+  background: #fff;
+}
+
+.funnel-emit-body {
+  padding: 6px 24px 26px;
+  text-align: center;
+}
+
+.funnel-emit-ring-wrap {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  margin: 0 auto 14px;
+  display: grid;
+  place-items: center;
+}
+
+.funnel-emit-ring {
+  width: 96px;
+  height: 96px;
+  transform: rotate(-90deg);
+}
+
+.funnel-emit-ring-bg {
+  fill: none;
+  stroke: #e6f2eb;
+  stroke-width: 7;
+}
+
+.funnel-emit-ring-fg {
+  fill: none;
+  stroke: #16a66a;
+  stroke-width: 7;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.25s ease;
+}
+
+.funnel-emit-pct {
+  position: absolute;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  color: #18372b;
+  font-variant-numeric: tabular-nums;
+}
+
+.funnel-emit-pct strong {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+}
+
+.funnel-emit-pct span {
+  font-size: 13px;
+  font-weight: 700;
+  color: #5c7468;
+  margin-left: 1px;
+}
+
+.funnel-emit-title {
+  margin: 0 0 4px;
+  color: #18372b;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
+.funnel-emit-subtitle {
+  margin: 0 0 18px;
+  color: #6b7d73;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.funnel-emit-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px 14px;
+  border: 1px solid #e1ece6;
+  border-radius: 16px;
+  background: #fbfdfc;
+  text-align: left;
+}
+
+.funnel-emit-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  font-size: 13px;
+}
+
+.funnel-emit-row + .funnel-emit-row {
+  border-top: 1px solid #edf4f0;
+}
+
+.funnel-emit-status-icon {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+
+.funnel-emit-row-done .funnel-emit-status-icon {
+  background: #16a66a;
+  color: #fff;
+}
+
+.funnel-emit-row-active .funnel-emit-status-icon {
+  color: #16a66a;
+}
+
+.funnel-emit-row-pending .funnel-emit-status-icon {
+  border: 1.5px solid #cfdcd5;
+}
+
+.funnel-emit-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.funnel-emit-label {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  color: #18372b;
+}
+
+.funnel-emit-row-pending .funnel-emit-label {
+  color: #92a49b;
+  font-weight: 500;
+}
+
+.funnel-emit-badge {
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.funnel-emit-row-done .funnel-emit-badge {
+  color: #6b7d73;
+  font-weight: 500;
+}
+
+.funnel-emit-row-active .funnel-emit-badge {
+  color: #16a66a;
+}

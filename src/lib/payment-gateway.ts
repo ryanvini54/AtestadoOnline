@@ -1,17 +1,19 @@
+import QRCode from "qrcode";
 import { readEnv } from "./env.ts";
 
-const API_BASE = "https://api.usecyberhub.com/v1";
+const API_BASE = "https://app.sigilopay.com.br/api/v1";
 
-function apiKey(): string {
-  const key =
-    readEnv("GATEWAY_API_KEY") || readEnv("CYBERHUB_API_KEY") || readEnv("PAYMENT_API_KEY");
-  if (!key) throw new Error("Pagamento indisponível no momento. Tente novamente.");
-  return key;
+function sigiloCredentials(): { publicKey: string; secretKey: string } {
+  const publicKey = readEnv("SIGILOPAY_PUBLIC_KEY");
+  const secretKey = readEnv("SIGILOPAY_SECRET_KEY");
+  if (!publicKey || !secretKey) {
+    throw new Error("Pagamento indisponível no momento. Tente novamente.");
+  }
+  return { publicKey, secretKey };
 }
 
 function sanitizeProviderError(status: number, body: string): never {
-  // Nunca expor nome do provedor ao cliente
-  console.error("[pagamento] falha HTTP", status, body.slice(0, 400));
+  console.error("[sigilopay-pix] falha HTTP", status, body.slice(0, 400));
   if (status === 401 || status === 403) {
     throw new Error("Pagamento indisponível no momento. Tente novamente.");
   }
@@ -22,11 +24,13 @@ function sanitizeProviderError(status: number, body: string): never {
 }
 
 export type CriarPixInput = {
+  identifier?: string;
   amount: number;
   customerName: string;
   customerEmail: string;
   customerDocument: string;
   customerPhone: string;
+  callbackUrl?: string;
   metadata: Record<string, string | number | boolean | null | undefined>;
 };
 
@@ -47,55 +51,72 @@ function digits(v: string) {
   return v.replace(/\D/g, "");
 }
 
-function phoneIntl(phone: string) {
+function formatBrPhone(phone: string): string {
   let d = digits(phone);
-  if (d.length >= 10 && d.length <= 11) d = `55${d}`;
-  return d;
+  if (d.length > 11 && d.startsWith("55")) d = d.slice(2);
+  if (d.length === 11) return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+  if (d.length === 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  return d || "(11) 99999-9999";
 }
 
 export async function criarTransacaoPix(input: CriarPixInput): Promise<CriarPixResult> {
   const amount = Math.round(input.amount * 100) / 100;
   if (!(amount >= 0.01)) throw new Error("Valor de pagamento inválido.");
 
+  const { publicKey, secretKey } = sigiloCredentials();
+  const identifier = input.identifier || `pix_${Date.now()}`;
+
   const body = {
+    identifier,
     amount,
-    customerName: input.customerName.trim(),
-    customerEmail: input.customerEmail.trim().toLowerCase(),
-    customerDocument: digits(input.customerDocument),
-    customerPhone: phoneIntl(input.customerPhone),
-    customerDocumentType: "cpf" as const,
-    // IMPORTANTE: nunca enviar nome de produto — só "pagamento teste"
-    description: "pagamento teste",
+    client: {
+      name: input.customerName.trim(),
+      email: input.customerEmail.trim().toLowerCase(),
+      phone: formatBrPhone(input.customerPhone),
+      document: digits(input.customerDocument),
+    },
+    products: [
+      {
+        id: "avaliacao-medica",
+        name: "Avaliação médica online",
+        quantity: 1,
+        price: amount,
+      },
+    ],
     metadata: Object.fromEntries(
-      Object.entries(input.metadata).filter(([, v]) => v !== undefined && v !== null && v !== ""),
+      Object.entries(input.metadata)
+        .filter(([, v]) => v !== undefined && v !== null && v !== "")
+        .map(([k, v]) => [k, String(v)]),
     ),
+    ...(input.callbackUrl ? { callbackUrl: input.callbackUrl } : {}),
   };
 
-  const res = await fetch(`${API_BASE}/payments/transactions`, {
+  const res = await fetch(`${API_BASE}/gateway/pix/receive`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "X-API-Key": apiKey(),
+      "x-public-key": publicKey,
+      "x-secret-key": secretKey,
     },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000),
   });
 
   const text = await res.text();
   if (!res.ok) sanitizeProviderError(res.status, text);
 
   let json: {
-    success?: boolean;
+    transactionId?: string;
+    status?: string;
+    fee?: number;
+    order?: { id?: string };
+    pix?: { code?: string; image?: string | null; base64?: string | null };
     data?: {
-      id?: string;
-      external_id?: string;
-      externalId?: string;
-      referenceCode?: string;
+      transactionId?: string;
       status?: string;
-      amount?: number;
-      createdAt?: string;
-      feeDetails?: { totalFee?: number };
-      netAmount?: number;
-      pix?: { qrCode?: { emv?: string; image?: string } };
+      fee?: number;
+      order?: { id?: string };
+      pix?: { code?: string; image?: string | null; base64?: string | null };
     };
   };
   try {
@@ -104,27 +125,37 @@ export async function criarTransacaoPix(input: CriarPixInput): Promise<CriarPixR
     sanitizeProviderError(res.status, text);
   }
 
-  const data = json.data;
-  const emv = data?.pix?.qrCode?.emv?.trim();
-  if (!data?.id || !emv) {
-    console.error("[pagamento] resposta sem QR", text.slice(0, 400));
+  const data = json.data && typeof json.data === "object" ? json.data : json;
+  const transactionId = data.transactionId?.trim();
+  const emv = data.pix?.code?.trim();
+  if (!transactionId || !emv) {
+    console.error("[sigilopay-pix] resposta sem QR", text.slice(0, 400));
     throw new Error("Não foi possível gerar o Pix. Tente novamente.");
   }
 
-  const fee = Number(data.feeDetails?.totalFee ?? 0) || 0;
-  const net = Number(data.netAmount ?? amount - fee) || amount - fee;
+  let qrImage = data.pix?.image?.trim() || null;
+  if (!qrImage) {
+    try {
+      qrImage = await QRCode.toDataURL(emv, { width: 280, margin: 1 });
+    } catch {
+      qrImage = null;
+    }
+  }
+
+  const fee = Number(data.fee ?? 0) || 0;
+  const net = Math.max(0, Math.round((amount - fee) * 100) / 100);
 
   return {
-    id: data.id,
-    externalId: data.external_id || data.externalId,
-    referenceCode: data.referenceCode,
+    id: transactionId,
+    externalId: identifier,
+    referenceCode: data.order?.id,
     status: data.status || "PENDING",
-    amount: Number(data.amount ?? amount),
+    amount,
     emv,
-    qrImage: data.pix?.qrCode?.image || null,
+    qrImage,
     feeAmount: fee,
     netAmount: net,
-    createdAt: data.createdAt || new Date().toISOString(),
+    createdAt: new Date().toISOString(),
   };
 }
 
@@ -136,30 +167,41 @@ export async function buscarTransacao(id: string): Promise<{
   netAmount?: number;
   paidAt?: string | null;
 }> {
-  const res = await fetch(`${API_BASE}/payments/transactions/${encodeURIComponent(id)}`, {
-    headers: { "X-API-Key": apiKey() },
+  const { publicKey, secretKey } = sigiloCredentials();
+  const res = await fetch(`${API_BASE}/gateway/transactions?id=${encodeURIComponent(id)}`, {
+    headers: {
+      "x-public-key": publicKey,
+      "x-secret-key": secretKey,
+    },
     signal: AbortSignal.timeout(10_000),
   });
   const text = await res.text();
   if (!res.ok) sanitizeProviderError(res.status, text);
+
   const json = JSON.parse(text) as {
+    id?: string;
+    status?: string;
+    amount?: number;
+    chargeAmount?: number;
+    payedAt?: string | null;
+    paidAt?: string | null;
     data?: {
       id?: string;
       status?: string;
       amount?: number;
-      feeAmount?: number;
-      netAmount?: number;
+      chargeAmount?: number;
+      payedAt?: string | null;
       paidAt?: string | null;
     };
   };
-  const d = json.data;
+  const d = json.data && typeof json.data === "object" ? json.data : json;
   if (!d?.id) throw new Error("Pagamento não encontrado.");
+
+  const rawAmount = Number(d.chargeAmount ?? d.amount ?? 0);
   return {
     id: d.id,
     status: (d.status || "").toUpperCase(),
-    amount: Number(d.amount ?? 0),
-    feeAmount: d.feeAmount,
-    netAmount: d.netAmount,
-    paidAt: d.paidAt,
+    amount: rawAmount,
+    paidAt: d.payedAt ?? d.paidAt ?? null,
   };
 }

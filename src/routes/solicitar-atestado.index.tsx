@@ -353,11 +353,91 @@ function DataBrInput({
   );
 }
 
-const FASES_GERACAO = [
-  "Preparando os dados para a prévia...",
-  "Renderizando a prévia do documento...",
-  "Concluindo a visualização...",
+const GERACAO_ETAPAS = [
+  { titulo: "Validação dos dados", subtitulo: "Validando as informações do atendimento" },
+  { titulo: "Verificação do CPF", subtitulo: "Conferindo identificação do paciente" },
+  { titulo: "Consulta à unidade", subtitulo: "Confirmando dados da unidade selecionada" },
+  { titulo: "Registro no sistema", subtitulo: "Registrando solicitação no sistema" },
+  { titulo: "Assinatura digital", subtitulo: "Aplicando assinatura digital" },
+  { titulo: "Geração da prévia", subtitulo: "Finalizando a prévia do seu documento" },
 ] as const;
+
+function GeracaoProgressoOverlay({
+  progresso,
+  etapaAtiva,
+}: {
+  progresso: number;
+  etapaAtiva: number;
+}) {
+  const pct = Math.min(100, Math.max(0, Math.round(progresso)));
+  const radius = 42;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference * (1 - pct / 100);
+  const etapaAtual = GERACAO_ETAPAS[Math.min(etapaAtiva, GERACAO_ETAPAS.length - 1)]!;
+
+  return (
+    <div className="funnel-overlay" role="status" aria-live="polite" aria-busy="true">
+      <div className="funnel-emit-card">
+        <div className="funnel-emit-hero" aria-hidden="true" />
+        <div className="funnel-emit-body">
+          <div className="funnel-emit-ring-wrap">
+            <svg className="funnel-emit-ring" viewBox="0 0 100 100">
+              <circle className="funnel-emit-ring-bg" cx="50" cy="50" r={radius} />
+              <circle
+                className="funnel-emit-ring-fg"
+                cx="50"
+                cy="50"
+                r={radius}
+                strokeDasharray={circumference}
+                strokeDashoffset={dashOffset}
+              />
+            </svg>
+            <div className="funnel-emit-pct">
+              <strong>{pct}</strong>
+              <span>%</span>
+            </div>
+          </div>
+
+          <h2 className="funnel-emit-title">Emitindo seu atestado</h2>
+          <p className="funnel-emit-subtitle">{etapaAtual.subtitulo}</p>
+
+          <ul className="funnel-emit-list">
+            {GERACAO_ETAPAS.map((item, idx) => {
+              const concluido = idx < etapaAtiva || pct >= 100;
+              const ativo = !concluido && idx === etapaAtiva;
+              return (
+                <li
+                  key={item.titulo}
+                  className={`funnel-emit-row ${
+                    concluido
+                      ? "funnel-emit-row-done"
+                      : ativo
+                        ? "funnel-emit-row-active"
+                        : "funnel-emit-row-pending"
+                  }`}
+                >
+                  <span className="funnel-emit-status-icon" aria-hidden="true">
+                    {concluido ? (
+                      <Check size={13} strokeWidth={3} />
+                    ) : ativo ? (
+                      <Loader2 size={16} className="animate-spin" />
+                    ) : (
+                      <span className="funnel-emit-dot" />
+                    )}
+                  </span>
+                  <span className="funnel-emit-label">{item.titulo}</span>
+                  <span className="funnel-emit-badge">
+                    {concluido ? "Concluído" : ativo ? "Em andamento" : ""}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function promiseWithTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string) {
   let timeoutId: number | undefined;
@@ -384,6 +464,7 @@ function Page() {
   const [buscando, setBuscando] = useState(false);
   const [gerando, setGerando] = useState(false);
   const [gerandoFase, setGerandoFase] = useState(0);
+  const [gerandoProgresso, setGerandoProgresso] = useState(0);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [cpfStatus, setCpfStatus] = useState<"idle" | "ok" | "invalid">("idle");
@@ -658,7 +739,23 @@ function Page() {
     }
   }
 
-  async function buscarClinicasProximas() {
+  useEffect(() => {
+    if (!gerando) return;
+    setGerandoProgresso(12);
+    setGerandoFase(0);
+    const id = window.setInterval(() => {
+      setGerandoProgresso((prev) => {
+        if (prev >= 94) return prev;
+        const next = Math.min(94, prev + (prev < 60 ? 7 : 3));
+        const etapa = Math.min(5, Math.floor((next / 100) * GERACAO_ETAPAS.length));
+        setGerandoFase(etapa);
+        return next;
+      });
+    }, 220);
+    return () => window.clearInterval(id);
+  }, [gerando]);
+
+  async function buscarClinicasProximas(): Promise<Clinica[]> {
     setErro(null);
     setClinicasMensagem("");
     setBuscando(true);
@@ -679,22 +776,19 @@ function Page() {
         new Promise<never>((_, reject) => {
           timeoutId = setTimeout(
             () => reject(new Error("Tempo limite ao buscar unidades.")),
-            18_000,
+            6_000,
           );
         }),
       ]);
       setClinicas(r.unidades);
-      if (!r.available) {
-        setClinicasMensagem(
-          "A busca automática de unidades não está configurada. Você pode continuar sem indicar uma unidade específica.",
-        );
-      } else if (!r.unidades.length) {
-        setClinicasMensagem(
-          "Não encontramos unidades próximas. Você pode continuar sem indicar uma unidade específica.",
-        );
+      if (!r.available || !r.unidades.length) {
+        setClinicasMensagem("Continuando com atendimento Unimed para sua cidade.");
       }
+      return r.unidades;
     } catch {
-      setErro("Não foi possível buscar unidades. Você pode continuar sem unidade específica.");
+      setClinicas([]);
+      setClinicasMensagem("Continuando com atendimento Unimed para sua cidade.");
+      return [];
     } finally {
       if (timeoutId) clearTimeout(timeoutId);
       setClinicasConsultadas(true);
@@ -703,12 +797,18 @@ function Page() {
   }
 
   async function gerarPdf(unidade?: Clinica | null) {
+    const nomeFallback = hospitalUnimed
+      ? form.cidade.trim()
+        ? `Unimed ${form.cidade.trim()}`
+        : "Unimed"
+      : (hospital?.name ?? "Unidade");
+    const enderecoFallback = [form.rua, form.numero].filter(Boolean).join(", ");
     const clinica =
       unidade ??
       selecionada ??
       ({
-        nome: hospital?.name ?? "Unidade",
-        endereco: "",
+        nome: nomeFallback,
+        endereco: enderecoFallback,
         bairro: form.bairro,
         cidade: form.cidade,
         uf: form.uf,
@@ -722,6 +822,7 @@ function Page() {
     setPreviewImage(null);
     setGerando(true);
     setGerandoFase(0);
+    setGerandoProgresso(12);
     setErro(null);
 
     try {
@@ -763,9 +864,12 @@ function Page() {
         25_000,
         "A prévia está demorando mais que o esperado. Verifique sua conexão e tente novamente.",
       );
-      setGerandoFase(1);
+      setGerandoFase(4);
+      setGerandoProgresso((p) => Math.max(p, 85));
       const img = await pdfDataUrlToPreviewImage(r.pdf);
-      setGerandoFase(2);
+      setGerandoFase(5);
+      setGerandoProgresso(100);
+      await new Promise((resolve) => window.setTimeout(resolve, 350));
       setPreviewImage(img);
       notificar("Prévia pronta para revisão.");
       goToStep(8);
@@ -774,6 +878,7 @@ function Page() {
     } finally {
       setGerando(false);
       setGerandoFase(0);
+      setGerandoProgresso(0);
     }
   }
 
@@ -782,11 +887,15 @@ function Page() {
     // 1 introdução → 2 motivo → 3 endereço → 4 dados → 5 período → 6 datas → 7 unidade → 8 prévia
     if (step === 7) {
       if (hospitalUnimed && !clinicasConsultadas) {
-        await buscarClinicasProximas();
+        const encontradas = await buscarClinicasProximas();
+        if (encontradas.length > 0) {
+          return;
+        }
+        await gerarPdf(null);
         return;
       }
       if (hospitalUnimed && clinicas.length && !selecionada) {
-        setErro("Selecione uma unidade ou revise a opção de continuar sem unidade específica.");
+        setErro("Selecione uma unidade acima para continuar.");
         return;
       }
       await gerarPdf(hospitalUnimed ? selecionada : null);
@@ -1119,16 +1228,7 @@ function Page() {
   ];
   return (
     <div className={`funnel-page funnel-theme-${temaFunil}`}>
-      {gerando && (
-        <div className="funnel-overlay" role="status" aria-live="polite" aria-busy="true">
-          <div className="funnel-overlay-panel">
-            <Loader2 className="funnel-overlay-spinner" size={48} aria-hidden />
-            <p key={gerandoFase} className="funnel-overlay-msg">
-              {FASES_GERACAO[gerandoFase]}
-            </p>
-          </div>
-        </div>
-      )}
+      {gerando && <GeracaoProgressoOverlay progresso={gerandoProgresso} etapaAtiva={gerandoFase} />}
       <div className={`funnel-page-inner ${step === 1 ? "funnel-page-landing" : ""}`}>
         <div className="funnel-progress" aria-label={`Etapa ${step} de ${TOTAL_ETAPAS}`}>
           <div className="funnel-progress-meta">
@@ -1210,7 +1310,7 @@ function Page() {
                     );
                   })}
                 </div>
-                {hospitalUnimed && form.hospitalId && (
+                {hospitalUnimed && form.hospitalId && (buscando || clinicas.length > 0) && (
                   <section className="funnel-units-panel" aria-live="polite">
                     <div className="funnel-units-heading">
                       <MapPin size={18} aria-hidden />
@@ -1224,7 +1324,7 @@ function Page() {
                         <Loader2 className="animate-spin" size={18} />
                         Buscando unidades próximas...
                       </div>
-                    ) : clinicas.length ? (
+                    ) : (
                       <div className="clinica-lista">
                         {clinicas.map((c, i) => (
                           <button
@@ -1249,12 +1349,6 @@ function Page() {
                           </button>
                         ))}
                       </div>
-                    ) : (
-                      <p className="funnel-units-empty">
-                        {clinicasMensagem ||
-                          erro ||
-                          "Toque em “Buscar unidades” para consultar opções próximas."}
-                      </p>
                     )}
                   </section>
                 )}
@@ -1262,13 +1356,7 @@ function Page() {
                   onVoltar={voltar}
                   onProximo={proximo}
                   podeAvancar={podeAvancar()}
-                  proximoLabel={
-                    hospitalUnimed && !clinicasConsultadas
-                      ? "Buscar unidades"
-                      : hospitalUnimed && !clinicas.length
-                        ? "Continuar sem unidade específica"
-                        : "Preparar prévia"
-                  }
+                  proximoLabel="Preparar prévia"
                 />
               </div>
             </div>

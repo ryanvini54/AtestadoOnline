@@ -1,6 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
+import { getRequestUrl } from "@tanstack/react-start/server";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
+import { readEnv } from "./env.ts";
 import { criarTransacaoPix, buscarTransacao } from "./payment-gateway.ts";
 import {
   acquirePagamentoConfirmationLock,
@@ -84,10 +86,19 @@ function buildProducts(input: {
 
 function clientSafeError(err: unknown): string {
   const msg = err instanceof Error ? err.message : "Não foi possível gerar o pagamento.";
-  if (/cyberhub|usecyberhub|utmify|gateway|api\.use|X-API-Key|sk_live|payment-gateway/i.test(msg)) {
+  if (/sigilopay|utmify|gateway|x-secret-key|x-public-key|payment-gateway/i.test(msg)) {
     return "Não foi possível gerar o pagamento. Tente novamente em instantes.";
   }
   return msg;
+}
+
+function origemWebhookSigilo(): string | undefined {
+  try {
+    return `${getRequestUrl({ xForwardedHost: true, xForwardedProto: true }).origin}/api/webhooks/sigilopay`;
+  } catch {
+    const base = readEnv("VITE_APP_URL") || readEnv("APP_URL");
+    return base ? `${base.replace(/\/$/, "")}/api/webhooks/sigilopay` : undefined;
+  }
 }
 
 async function confirmarPagamentoViaProvedor(
@@ -185,11 +196,13 @@ export const criarPagamentoPix = createServerFn({ method: "POST" })
       const orderId = newOrderId();
 
       const pix = await criarTransacaoPix({
+        identifier: orderId,
         amount,
         customerName: data.nome,
         customerEmail: data.email,
         customerDocument: data.cpf,
         customerPhone: data.telefone,
+        callbackUrl: origemWebhookSigilo(),
         metadata: {
           order_id: orderId,
           // UTMs no metadata para voltarem no webhook
