@@ -17,8 +17,9 @@ function readEnv(key: string): string | undefined {
 
 function redisCredentials(): { url: string; token: string; source: string } | null {
   const pairs: Array<[string, string, string]> = [
-    ["UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN", "upstash"],
     ["KV_REST_API_URL", "KV_REST_API_TOKEN", "vercel-kv"],
+    ["ARMAZENAMENTO_KV_REST_API_URL", "ARMAZENAMENTO_KV_REST_API_TOKEN", "vercel-kv-prefix"],
+    ["UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN", "upstash"],
     ["UPSTASH_REDIS_URL", "UPSTASH_REDIS_TOKEN", "upstash-alt"],
   ];
 

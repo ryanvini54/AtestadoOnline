@@ -369,10 +369,11 @@ function GeracaoProgressoOverlay({
   progresso: number;
   etapaAtiva: number;
 }) {
-  const pct = Math.min(100, Math.max(0, Math.round(progresso)));
+  const clamped = Math.min(100, Math.max(0, progresso));
+  const pct = Math.round(clamped);
   const radius = 42;
   const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference * (1 - pct / 100);
+  const dashOffset = circumference * (1 - clamped / 100);
   const etapaAtual = GERACAO_ETAPAS[Math.min(etapaAtiva, GERACAO_ETAPAS.length - 1)]!;
 
   return (
@@ -481,6 +482,8 @@ function Page() {
   const pixPaidFired = useRef(false);
   const notificationId = useRef(0);
   const abandonmentReported = useRef(false);
+  const gerandoConcluidoRef = useRef<{ startedAt: number; startPct: number } | null>(null);
+  const gerandoProgressoAtualRef = useRef(0);
   useEffect(() => {
     if (analyticsConsent !== "granted") return;
     const sessionId = getAnalyticsSessionId();
@@ -741,18 +744,59 @@ function Page() {
 
   useEffect(() => {
     if (!gerando) return;
-    setGerandoProgresso(12);
-    setGerandoFase(0);
-    const id = window.setInterval(() => {
-      setGerandoProgresso((prev) => {
-        if (prev >= 94) return prev;
-        const next = Math.min(94, prev + (prev < 60 ? 7 : 3));
-        const etapa = Math.min(5, Math.floor((next / 100) * GERACAO_ETAPAS.length));
-        setGerandoFase(etapa);
-        return next;
-      });
-    }, 220);
-    return () => window.clearInterval(id);
+    let rafId = 0;
+    const start = performance.now();
+    const NATURAL_MS = 5400;
+    let ultimoPct = 0;
+    let ultimaEtapa = -1;
+
+    const calcularProgressoNatural = (elapsed: number) => {
+      if (elapsed <= NATURAL_MS) {
+        const t = Math.min(1, Math.max(0, elapsed / NATURAL_MS));
+        const eased = 1 - Math.pow(1 - t, 1.85);
+        const microCadence = Math.sin(t * Math.PI * 6) * 0.75 * (1 - t);
+        return Math.min(95, Math.max(1.5, eased * 95 + microCadence));
+      }
+      const extra = elapsed - NATURAL_MS;
+      return 95 + 4 * (1 - Math.exp(-extra / 3200));
+    };
+
+    const tick = (now: number) => {
+      const fin = gerandoConcluidoRef.current;
+      let nextPct: number;
+      let nextEtapa: number;
+
+      if (fin) {
+        const finElapsed = Math.max(0, now - fin.startedAt);
+        const finT = Math.min(1, finElapsed / 380);
+        const finEase = 1 - Math.pow(1 - finT, 2.4);
+        nextPct = Math.max(ultimoPct, fin.startPct + (100 - fin.startPct) * finEase);
+        nextEtapa = 5;
+      } else {
+        const elapsed = now - start;
+        nextPct = Math.max(ultimoPct, calcularProgressoNatural(elapsed));
+        const breakpoints = [16, 33, 52, 70, 86];
+        nextEtapa = 0;
+        for (const bp of breakpoints) {
+          if (nextPct >= bp) nextEtapa += 1;
+        }
+      }
+
+      gerandoProgressoAtualRef.current = nextPct;
+      if (Math.abs(nextPct - ultimoPct) >= 0.12 || nextEtapa !== ultimaEtapa) {
+        ultimoPct = nextPct;
+        ultimaEtapa = nextEtapa;
+        setGerandoProgresso(nextPct);
+        setGerandoFase(nextEtapa);
+      }
+
+      if (!fin || now - fin.startedAt < 400) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
   }, [gerando]);
 
   async function buscarClinicasProximas(): Promise<Clinica[]> {
@@ -819,10 +863,13 @@ function Page() {
         location: { lat: 0, lng: 0 },
       } satisfies Clinica);
 
+    const animStartedAt = performance.now();
+    gerandoConcluidoRef.current = null;
+    gerandoProgressoAtualRef.current = 0;
     setPreviewImage(null);
     setGerando(true);
     setGerandoFase(0);
-    setGerandoProgresso(12);
+    setGerandoProgresso(0);
     setErro(null);
 
     try {
@@ -864,18 +911,28 @@ function Page() {
         25_000,
         "A prévia está demorando mais que o esperado. Verifique sua conexão e tente novamente.",
       );
-      setGerandoFase(4);
-      setGerandoProgresso((p) => Math.max(p, 85));
       const img = await pdfDataUrlToPreviewImage(r.pdf);
+      const elapsed = performance.now() - animStartedAt;
+      const MIN_EMIT_DURATION_MS = 5400;
+      if (elapsed < MIN_EMIT_DURATION_MS) {
+        await new Promise((resolve) => window.setTimeout(resolve, MIN_EMIT_DURATION_MS - elapsed));
+      }
+      gerandoConcluidoRef.current = {
+        startedAt: performance.now(),
+        startPct: Math.max(gerandoProgressoAtualRef.current, 93),
+      };
+      await new Promise((resolve) => window.setTimeout(resolve, 420));
       setGerandoFase(5);
       setGerandoProgresso(100);
-      await new Promise((resolve) => window.setTimeout(resolve, 350));
+      await new Promise((resolve) => window.setTimeout(resolve, 450));
       setPreviewImage(img);
       notificar("Prévia pronta para revisão.");
       goToStep(8);
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Erro ao gerar prévia");
     } finally {
+      gerandoConcluidoRef.current = null;
+      gerandoProgressoAtualRef.current = 0;
       setGerando(false);
       setGerandoFase(0);
       setGerandoProgresso(0);

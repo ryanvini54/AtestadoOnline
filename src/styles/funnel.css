@@ -3659,7 +3659,7 @@
   stroke: #16a66a;
   stroke-width: 7;
   stroke-linecap: round;
-  transition: stroke-dashoffset 0.25s ease;
+  transition: stroke-dashoffset 0.08s linear;
 }
 
 .funnel-emit-pct {
@@ -3713,8 +3713,14 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 0;
+  padding: 10px 4px;
+  border-radius: 10px;
   font-size: 13px;
+  transition: background-color 0.28s ease;
+}
+
+.funnel-emit-row-active {
+  background: rgba(22, 166, 106, 0.05);
 }
 
 .funnel-emit-row + .funnel-emit-row {
@@ -3728,11 +3734,17 @@
   border-radius: 50%;
   display: grid;
   place-items: center;
+  transition:
+    background-color 0.28s ease,
+    color 0.28s ease,
+    border-color 0.28s ease,
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .funnel-emit-row-done .funnel-emit-status-icon {
   background: #16a66a;
   color: #fff;
+  transform: scale(1);
 }
 
 .funnel-emit-row-active .funnel-emit-status-icon {
@@ -3755,6 +3767,7 @@
   min-width: 0;
   font-weight: 600;
   color: #18372b;
+  transition: color 0.25s ease;
 }
 
 .funnel-emit-row-pending .funnel-emit-label {
@@ -3765,7 +3778,9 @@
 .funnel-emit-badge {
   font-size: 11px;
   font-weight: 700;
+  color: #16a66a;
   white-space: nowrap;
+  transition: color 0.25s ease;
 }
 
 .funnel-emit-row-done .funnel-emit-badge {
