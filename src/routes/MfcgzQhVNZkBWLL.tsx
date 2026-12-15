@@ -2021,7 +2021,7 @@ function FormularioManual({
             value={form.motivoId}
             onChange={(e) => set("motivoId", e.target.value)}
           >
-            {MOTIVOS_SAUDE.map((m) => (
+            {MOTIVOS_SAUDE.filter((m) => m.id !== "outro").map((m) => (
               <option key={m.id} value={m.id}>
                 {m.label} ({m.cid})
               </option>

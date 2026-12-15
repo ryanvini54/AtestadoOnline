@@ -81,6 +81,7 @@ import {
   type DoctorMascotExpression,
   type DoctorMascotSticker,
 } from "@/components/DoctorMascot";
+import { SalesPopup } from "@/components/SalesPopup";
 
 const TIPO_ATESTADO_PADRAO = "Atestado para Trabalho";
 const FUNNEL_STEP_HISTORY_KEY = "__meuAtestadoStep";
@@ -219,55 +220,102 @@ function DataBrInput({
   readOnly?: boolean;
 }) {
   const [displayValue, setDisplayValue] = useState(isoParaDataBr(value));
-  const [invalid, setInvalid] = useState(false);
+  const [errorKind, setErrorKind] = useState<"none" | "format" | "past">(() =>
+    value && min && value < min ? "past" : "none",
+  );
   const syncedValue = useRef(value);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    if (value && min && value < min) {
+      setErrorKind("past");
+    } else if (value) {
+      setErrorKind("none");
+    }
     if (value === syncedValue.current) return;
     syncedValue.current = value;
     setDisplayValue(isoParaDataBr(value));
-    setInvalid(false);
-  }, [value]);
+    setErrorKind(value && min && value < min ? "past" : "none");
+  }, [value, min]);
 
-  function updateDate(raw: string) {
+  function restoreCaret(raw: string, formatted: string, selectionStart: number | null) {
+    if (selectionStart === null || typeof window === "undefined") return;
+    const digitsBeforeCaret = raw.slice(0, selectionStart).replace(/\D/g, "").length;
+    let seenDigits = 0;
+    let nextPos = formatted.length;
+    for (let i = 0; i < formatted.length; i++) {
+      if (/\d/.test(formatted[i]!)) {
+        seenDigits++;
+      }
+      if (seenDigits >= digitsBeforeCaret) {
+        nextPos = i + 1;
+        break;
+      }
+    }
+    if (digitsBeforeCaret === 0) nextPos = 0;
+    window.requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (el && document.activeElement === el) {
+        el.setSelectionRange(nextPos, nextPos);
+      }
+    });
+  }
+
+  function updateDate(raw: string, selectionStart: number | null) {
     const formatted = mascaraDataNasc(raw);
     setDisplayValue(formatted);
+    restoreCaret(raw, formatted, selectionStart);
+
     const iso = dataBrParaIso(formatted);
-    const valid = isoDateIsValid(iso) && (!min || iso >= min);
+    const validFormat = isoDateIsValid(iso);
+    const validRange = !min || iso >= min;
 
     if (!formatted) {
       syncedValue.current = "";
-      setInvalid(false);
+      setErrorKind("none");
       onChange?.("");
       return;
     }
 
-    if (valid) {
+    if (validFormat && validRange) {
       syncedValue.current = iso;
-      setInvalid(false);
+      setErrorKind("none");
       onChange?.(iso);
       return;
     }
 
     syncedValue.current = "";
-    setInvalid(formatted.length === 10);
+    setErrorKind(formatted.length === 10 ? (validFormat ? "past" : "format") : "none");
     onChange?.("");
   }
 
   function validateOnBlur() {
-    if (!displayValue) return;
-    const iso = dataBrParaIso(displayValue);
-    const valid = isoDateIsValid(iso) && (!min || iso >= min);
-    setInvalid(!valid);
-    if (valid) {
-      syncedValue.current = iso;
-      onChange?.(iso);
+    if (!displayValue) {
+      setErrorKind("none");
+      return;
     }
+    const iso = dataBrParaIso(displayValue);
+    const validFormat = isoDateIsValid(iso);
+    const validRange = !min || iso >= min;
+    if (!validFormat) {
+      setErrorKind("format");
+      return;
+    }
+    if (!validRange) {
+      setErrorKind("past");
+      return;
+    }
+    setErrorKind("none");
+    syncedValue.current = iso;
+    onChange?.(iso);
   }
+
+  const invalid = errorKind !== "none";
 
   return (
     <>
       <input
+        ref={inputRef}
         id={id}
         type="text"
         inputMode="numeric"
@@ -277,7 +325,12 @@ function DataBrInput({
         pattern="\d{2}/\d{2}/\d{4}"
         value={displayValue}
         readOnly={readOnly}
-        onChange={readOnly ? undefined : (event) => updateDate(event.target.value)}
+        tabIndex={readOnly ? -1 : undefined}
+        onChange={
+          readOnly
+            ? undefined
+            : (event) => updateDate(event.target.value, event.target.selectionStart)
+        }
         onBlur={readOnly ? undefined : validateOnBlur}
         aria-invalid={invalid}
         aria-readonly={readOnly}
@@ -290,9 +343,11 @@ function DataBrInput({
       >
         {readOnly
           ? "Calculada automaticamente conforme o início e o período selecionado."
-          : invalid
-            ? "Informe uma data válida no formato DD/MM/AAAA."
-            : "Formato: dia/mês/ano."}
+          : errorKind === "past"
+            ? "Escolha uma data a partir de hoje."
+            : errorKind === "format"
+              ? "Informe uma data válida no formato DD/MM/AAAA."
+              : "Formato: dia/mês/ano."}
       </p>
     </>
   );
@@ -498,9 +553,15 @@ function Page() {
         replace: true,
       });
     } else if (saved) {
+      const hoje = hojeIsoLocal();
+      const dataInicioAjustada =
+        saved.form.dataInicio && saved.form.dataInicio >= hoje ? saved.form.dataInicio : hoje;
+      const diasAjustados = saved.form.diasAfastamento || 0;
       setForm({
         ...FORM_INICIAL,
         ...saved.form,
+        dataInicio: dataInicioAjustada,
+        dataFim: calcularDataFim(dataInicioAjustada, diasAjustados || 1),
         tipoAtestado: TIPO_ATESTADO_PADRAO,
         aceitaCienteMedico: true,
       });
@@ -731,10 +792,23 @@ function Page() {
       await gerarPdf(hospitalUnimed ? selecionada : null);
       return;
     }
+    if (step === 5) {
+      const hoje = hojeIsoLocal();
+      setForm((f) => {
+        const dataInicio = f.dataInicio && f.dataInicio >= hoje ? f.dataInicio : hoje;
+        return {
+          ...f,
+          dataInicio,
+          dataFim: calcularDataFim(dataInicio, f.diasAfastamento || 1),
+        };
+      });
+      goToStep(6);
+      return;
+    }
     if (step === 6) {
       setForm((f) => ({
         ...f,
-        dataFim: calcularDataFim(f.dataInicio, f.diasAfastamento),
+        dataFim: calcularDataFim(f.dataInicio, f.diasAfastamento || 1),
       }));
       goToStep(7);
       return;
@@ -749,7 +823,7 @@ function Page() {
   function podeAvancar() {
     switch (step) {
       case 2:
-        return !!form.cid && !!form.doenca;
+        return !!form.cid && !!form.doenca.trim();
       case 3:
         return (
           form.cep.replace(/\D/g, "").length === 8 &&
@@ -1339,8 +1413,19 @@ function Page() {
                         style={staggerDelay(i)}
                         onClick={() => {
                           upd("cid", motivo.cid);
-                          upd("doenca", motivo.descricao);
-                          notificar("Motivo principal selecionado.");
+                          if (motivo.id === "outro") {
+                            if (
+                              MOTIVOS_SAUDE.some(
+                                (m) => m.id !== "outro" && m.descricao === form.doenca,
+                              )
+                            ) {
+                              upd("doenca", "");
+                            }
+                            notificar("Descreva o motivo abaixo.");
+                          } else {
+                            upd("doenca", motivo.descricao);
+                            notificar("Motivo principal selecionado.");
+                          }
                         }}
                       >
                         <span
@@ -1364,6 +1449,22 @@ function Page() {
                     );
                   })}
                 </div>
+                {form.cid === "R69" && (
+                  <div className="motivo-outro">
+                    <label htmlFor="motivo-outro-input" className="motivo-outro-label">
+                      Qual motivo deseja relatar?
+                    </label>
+                    <input
+                      id="motivo-outro-input"
+                      type="text"
+                      maxLength={80}
+                      placeholder="Ex: tontura, mal-estar, dor no ouvido..."
+                      value={form.doenca}
+                      onChange={(e) => upd("doenca", e.target.value)}
+                      autoFocus
+                    />
+                  </div>
+                )}
                 <p className="funnel-clinical-note">
                   Você pode conversar sobre outros sintomas durante a avaliação. A seleção aqui não
                   define um diagnóstico.
@@ -1795,6 +1896,15 @@ function Page() {
                   <em>até {new Date(`${form.dataFim}T12:00:00`).toLocaleDateString("pt-BR")}</em>
                 )}
               </div>
+              {!podeAvancar() && (
+                <p className="funnel-date-hint" role="status" style={{ marginTop: 10 }}>
+                  {!form.dataInicio || form.dataInicio < hojeIsoLocal()
+                    ? "Informe uma data válida a partir de hoje para continuar."
+                    : !form.horaChegada
+                      ? "Escolha o horário de preferência para liberar o botão Próximo."
+                      : "Confira as datas informadas para continuar."}
+                </p>
+              )}
               <StepActions onVoltar={voltar} onProximo={proximo} podeAvancar={podeAvancar()} />
             </div>
           )}
@@ -2197,6 +2307,7 @@ function Page() {
           </div>
         )}
       </div>
+      <SalesPopup />
     </div>
   );
 }

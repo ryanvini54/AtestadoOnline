@@ -27,6 +27,7 @@ import { formatarPreco, precoPorDias } from "./precos-atestado.ts";
 import { hasDurableRedis, redisEnvDebug } from "./redis.ts";
 import { listarPagamentos } from "./pagamento-store.ts";
 import { ETAPAS_FUNIL, labelEtapaFunil, numeroEtapaDePath } from "./funnel-etapas.ts";
+import { readEnv } from "./env.ts";
 
 function exigirSessao(session: string) {
   if (!validarSessaoAdmin(session)) {
@@ -388,8 +389,8 @@ function origemPublica() {
     return getRequestUrl({ xForwardedHost: true, xForwardedProto: true }).origin;
   } catch {
     return (
-      process.env.VITE_APP_URL ||
-      process.env.APP_URL ||
+      readEnv("VITE_APP_URL") ||
+      readEnv("APP_URL") ||
       (process.env.NODE_ENV === "production" ? "https://meuatestado.xyz" : "http://localhost:8081")
     );
   }

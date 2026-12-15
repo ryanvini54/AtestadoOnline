@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { readEnv } from "./env.ts";
 
 const inputSchema = z.object({
   cep: z.string().min(8).max(10),
@@ -72,7 +73,7 @@ function hasType(component: { types?: string[] }, type: string) {
 export const buscarClinicas = createServerFn({ method: "POST" })
   .validator((d: unknown) => inputSchema.parse(d))
   .handler(async ({ data }) => {
-    const apiKey = process.env.GOOGLE_MAPS_API_KEY;
+    const apiKey = readEnv("GOOGLE_MAPS_API_KEY");
     if (!apiKey) {
       return {
         success: false as const,

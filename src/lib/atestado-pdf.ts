@@ -16,6 +16,7 @@ import { textoDoencaNoAtestado } from "./cid-categorias.ts";
 import { getHospitalById, type Hospital } from "./hospitais.ts";
 import { medicoParaHospital, formatarCrmMedico } from "./medico-atestado.ts";
 import { isHospitalUnimed } from "./hospitais.ts";
+import { readEnv } from "./env.ts";
 
 export type AtestadoPdfInput = {
   modeloPdf?: "hospital" | "meuatestado";
@@ -211,7 +212,7 @@ async function aplicarMetadadosSite(pdf: PDFDocument) {
 }
 
 function appOrigin() {
-  return (process.env.VITE_APP_URL || process.env.APP_URL || "https://meuatestado.xyz").replace(
+  return (readEnv("VITE_APP_URL") || readEnv("APP_URL") || "https://meuatestado.xyz").replace(
     /\/$/,
     "",
   );

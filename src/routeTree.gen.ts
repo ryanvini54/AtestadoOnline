@@ -19,6 +19,7 @@ import { Route as SolicitarAtestadoStepRouteImport } from './routes/solicitar-at
 import { Route as ValidarTokenRouteImport } from './routes/validar.$token'
 import { Route as MfcgzQhVNZkBWLLPdfIdRouteImport } from './routes/MfcgzQhVNZkBWLL.pdf.$id'
 import { Route as ApiWebhooksPagamentoRouteImport } from './routes/api.webhooks.pagamento'
+import { Route as ApiWebhooksSigilopayRouteImport } from './routes/api.webhooks.sigilopay'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -70,6 +71,11 @@ const ApiWebhooksPagamentoRoute = ApiWebhooksPagamentoRouteImport.update({
   path: '/api/webhooks/pagamento',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiWebhooksSigilopayRoute = ApiWebhooksSigilopayRouteImport.update({
+  id: '/api/webhooks/sigilopay',
+  path: '/api/webhooks/sigilopay',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -82,6 +88,7 @@ export interface FileRoutesByFullPath {
   '/solicitar-atestado/': typeof SolicitarAtestadoIndexRoute
   '/MfcgzQhVNZkBWLL/pdf/$id': typeof MfcgzQhVNZkBWLLPdfIdRoute
   '/api/webhooks/pagamento': typeof ApiWebhooksPagamentoRoute
+  '/api/webhooks/sigilopay': typeof ApiWebhooksSigilopayRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -94,6 +101,7 @@ export interface FileRoutesByTo {
   '/solicitar-atestado': typeof SolicitarAtestadoIndexRoute
   '/MfcgzQhVNZkBWLL/pdf/$id': typeof MfcgzQhVNZkBWLLPdfIdRoute
   '/api/webhooks/pagamento': typeof ApiWebhooksPagamentoRoute
+  '/api/webhooks/sigilopay': typeof ApiWebhooksSigilopayRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -107,6 +115,7 @@ export interface FileRoutesById {
   '/solicitar-atestado/': typeof SolicitarAtestadoIndexRoute
   '/MfcgzQhVNZkBWLL/pdf/$id': typeof MfcgzQhVNZkBWLLPdfIdRoute
   '/api/webhooks/pagamento': typeof ApiWebhooksPagamentoRoute
+  '/api/webhooks/sigilopay': typeof ApiWebhooksSigilopayRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -121,6 +130,7 @@ export interface FileRouteTypes {
     | '/solicitar-atestado/'
     | '/MfcgzQhVNZkBWLL/pdf/$id'
     | '/api/webhooks/pagamento'
+    | '/api/webhooks/sigilopay'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -133,6 +143,7 @@ export interface FileRouteTypes {
     | '/solicitar-atestado'
     | '/MfcgzQhVNZkBWLL/pdf/$id'
     | '/api/webhooks/pagamento'
+    | '/api/webhooks/sigilopay'
   id:
     | '__root__'
     | '/'
@@ -145,6 +156,7 @@ export interface FileRouteTypes {
     | '/solicitar-atestado/'
     | '/MfcgzQhVNZkBWLL/pdf/$id'
     | '/api/webhooks/pagamento'
+    | '/api/webhooks/sigilopay'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -157,6 +169,7 @@ export interface RootRouteChildren {
   ValidarTokenRoute: typeof ValidarTokenRoute
   SolicitarAtestadoIndexRoute: typeof SolicitarAtestadoIndexRoute
   ApiWebhooksPagamentoRoute: typeof ApiWebhooksPagamentoRoute
+  ApiWebhooksSigilopayRoute: typeof ApiWebhooksSigilopayRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -231,6 +244,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiWebhooksPagamentoRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/webhooks/sigilopay': {
+      id: '/api/webhooks/sigilopay'
+      path: '/api/webhooks/sigilopay'
+      fullPath: '/api/webhooks/sigilopay'
+      preLoaderRoute: typeof ApiWebhooksSigilopayRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -256,6 +276,7 @@ const rootRouteChildren: RootRouteChildren = {
   ValidarTokenRoute: ValidarTokenRoute,
   SolicitarAtestadoIndexRoute: SolicitarAtestadoIndexRoute,
   ApiWebhooksPagamentoRoute: ApiWebhooksPagamentoRoute,
+  ApiWebhooksSigilopayRoute: ApiWebhooksSigilopayRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

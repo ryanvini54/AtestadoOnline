@@ -8,6 +8,7 @@ import { medicoParaHospital, formatarCrmMedico } from "./medico-atestado.ts";
 import { buscarValidacao, salvarValidacao } from "./validacao-store.ts";
 import { clientMeta } from "./request-meta.ts";
 import { salvarSolicitacao } from "./admin-store.ts";
+import { readEnv } from "./env.ts";
 
 const clinicaSchema = z.object({
   nome: z.string(),
@@ -66,8 +67,8 @@ function origemPublica() {
     return getRequestUrl({ xForwardedHost: true, xForwardedProto: true }).origin;
   } catch {
     return (
-      process.env.VITE_APP_URL ||
-      process.env.APP_URL ||
+      readEnv("VITE_APP_URL") ||
+      readEnv("APP_URL") ||
       (process.env.NODE_ENV === "production" ? "https://meuatestado.xyz" : "http://localhost:8081")
     );
   }

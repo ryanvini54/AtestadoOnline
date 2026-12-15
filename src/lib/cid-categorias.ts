@@ -15,20 +15,6 @@ export type MotivoSaude = {
 /** Motivos principais — seleção simplificada no funnel */
 export const MOTIVOS_SAUDE: MotivoSaude[] = [
   {
-    id: "resfriado-gripe",
-    label: "Resfriado / gripe",
-    cid: "J00",
-    descricao: "Resfriado",
-    emoji: "🤧",
-  },
-  {
-    id: "gastroenterite",
-    label: "Gastroenterite",
-    cid: "A09",
-    descricao: "Gastroenterite",
-    emoji: "🤢",
-  },
-  {
     id: "dor-cabeca",
     label: "Dor de cabeça",
     cid: "R51",
@@ -36,11 +22,60 @@ export const MOTIVOS_SAUDE: MotivoSaude[] = [
     emoji: "🤕",
   },
   {
+    id: "febre",
+    label: "Febre",
+    cid: "R50.9",
+    descricao: "Estado febril",
+    emoji: "🌡️",
+  },
+  {
+    id: "resfriado-gripe",
+    label: "Tosse ou gripe",
+    cid: "J00",
+    descricao: "Resfriado",
+    emoji: "🤧",
+  },
+  {
+    id: "dor-garganta",
+    label: "Dor de garganta",
+    cid: "J02.9",
+    descricao: "Faringite aguda",
+    emoji: "😷",
+  },
+  {
+    id: "dor-corpo",
+    label: "Dor no corpo",
+    cid: "M79.1",
+    descricao: "Mialgia",
+    emoji: "😣",
+  },
+  {
+    id: "gastroenterite",
+    label: "Problemas digestivos",
+    cid: "A09",
+    descricao: "Gastroenterite",
+    emoji: "🤢",
+  },
+  {
+    id: "alergias",
+    label: "Alergias",
+    cid: "T78.4",
+    descricao: "Alergia",
+    emoji: "🌼",
+  },
+  {
     id: "estresse",
-    label: "Estresse",
+    label: "Ansiedade ou estresse",
     cid: "F43.9",
     descricao: "Estresse",
     emoji: "😰",
+  },
+  {
+    id: "checkup",
+    label: "Quero fazer um check-up",
+    cid: "Z00.0",
+    descricao: "Avaliação clínica de rotina",
+    emoji: "❤️",
   },
   {
     id: "enxaqueca",
@@ -69,6 +104,13 @@ export const MOTIVOS_SAUDE: MotivoSaude[] = [
     cid: "N30.9",
     descricao: "Cistite",
     emoji: "🩺",
+  },
+  {
+    id: "outro",
+    label: "Outro motivo",
+    cid: "R69",
+    descricao: "",
+    emoji: "💬",
   },
 ];
 
