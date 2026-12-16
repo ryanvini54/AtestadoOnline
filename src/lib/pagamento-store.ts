@@ -39,6 +39,7 @@ export type PagamentoRegistro = {
   diasAfastamento?: number;
   hospitalId?: string;
   solicitacaoHint?: string;
+  pixLinkCode?: string;
   analyticsConsent?: boolean;
 };
 

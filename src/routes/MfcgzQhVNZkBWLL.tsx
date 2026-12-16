@@ -30,7 +30,8 @@ import {
   sugerirSlugConvite,
 } from "@/lib/funnel-invite";
 import { adminListarConvites, adminSalvarConvite } from "@/lib/convite.functions";
-import { formatarPreco, labelDias, precoPorDias } from "@/lib/precos-atestado";
+import { adminCriarLinkPagamento, adminListarLinksPagamento } from "@/lib/link-pagamento.functions";
+import { formatarPreco, labelDias, PLANOS_DIAS, precoPorDias } from "@/lib/precos-atestado";
 
 export const Route = createFileRoute("/MfcgzQhVNZkBWLL")({
   head: () => ({
@@ -302,7 +303,7 @@ function AdminDashboard() {
   const [filtroStatus, setFiltroStatus] = useState<"todos" | "preview" | "pago" | "entregue">(
     "todos",
   );
-  const [tab, setTab] = useState<"leads" | "link" | "manual" | "acessos">("leads");
+  const [tab, setTab] = useState<"leads" | "link" | "pagamento" | "manual" | "acessos">("leads");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState("");
   const [leadModal, setLeadModal] = useState<Lead | null>(null);
@@ -757,6 +758,7 @@ function AdminDashboard() {
             [
               ["leads", `Clientes (${leads.length})`],
               ["link", "Link cliente"],
+              ["pagamento", "Link pagar"],
               ["manual", "Criar manual"],
               ["acessos", `Triagem (${stats?.totalAcessos ?? 0})`],
             ] as const
@@ -775,6 +777,8 @@ function AdminDashboard() {
         </div>
 
         {tab === "link" && session ? <FormularioLinkCliente session={session} /> : null}
+
+        {tab === "pagamento" && session ? <FormularioLinkPagamento session={session} /> : null}
 
         {tab === "manual" && session ? (
           <FormularioManual
@@ -1454,6 +1458,378 @@ function FormularioLinkCliente({ session }: { session: string }) {
         </div>
       ) : null}
     </form>
+  );
+}
+
+type LinkPagamentoResumo = {
+  code: string;
+  createdAt: string;
+  name: string;
+  days: number;
+  amount: number;
+  uf?: string;
+  whatsapp?: string;
+  paymentStatus: "pending" | "paid";
+  paidAt?: string;
+};
+
+const LINK_PAGAMENTO_INICIAL = {
+  nome: "",
+  cpf: "",
+  whatsapp: "",
+  diasSelect: "1",
+  diasCustom: "1",
+  valor: "",
+  uf: "SP",
+};
+
+function whatsappLinkX1(whatsapp: string, nome: string, url: string, amount: number, days: number) {
+  let digits = whatsapp.replace(/\D/g, "");
+  if (digits.length === 10 || digits.length === 11) digits = `55${digits}`;
+  const primeiroNome = nome.trim().split(/\s+/)[0] || "Olá";
+  const texto = [
+    `Olá, ${primeiroNome}! Segue o link seguro para pagamento via Pix (${labelDias(days)} · ${formatarPreco(amount)}):`,
+    url,
+    "",
+    "Assim que finalizar, a confirmação é automática aqui no sistema.",
+  ].join("\n");
+  return `https://wa.me/${digits}?text=${encodeURIComponent(texto)}`;
+}
+
+function FormularioLinkPagamento({ session }: { session: string }) {
+  const [form, setForm] = useState(LINK_PAGAMENTO_INICIAL);
+  const [lista, setLista] = useState<LinkPagamentoResumo[]>([]);
+  const [linkPronto, setLinkPronto] = useState<LinkPagamentoResumo | null>(null);
+  const [erroLocal, setErroLocal] = useState("");
+  const [copiado, setCopiado] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [reloading, setReloading] = useState(false);
+
+  const diasBruto =
+    form.diasSelect === "custom" ? Number(form.diasCustom) : Number(form.diasSelect);
+  const dias = Math.min(365, Math.max(1, Math.floor(diasBruto || 1)));
+  const valorInformado = Number(form.valor.replace(",", "."));
+  const valor =
+    form.valor.trim() && Number.isFinite(valorInformado) && valorInformado > 0
+      ? valorInformado
+      : precoPorDias(dias);
+
+  const carregarLinks = useCallback(async () => {
+    setReloading(true);
+    try {
+      const result = await adminListarLinksPagamento({ data: { session } });
+      if (result.success) setLista(result.items);
+      else setErroLocal(result.message);
+    } catch (error) {
+      setErroLocal(error instanceof Error ? error.message : "Não foi possível carregar os links.");
+    } finally {
+      setReloading(false);
+    }
+  }, [session]);
+
+  useEffect(() => {
+    void carregarLinks();
+  }, [carregarLinks]);
+
+  async function copiar(text: string, code: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiado(code);
+      window.setTimeout(() => setCopiado(""), 2000);
+    } catch {
+      setErroLocal("Não foi possível copiar. Selecione o endereço e copie manualmente.");
+    }
+  }
+
+  async function gerar(e: React.FormEvent) {
+    e.preventDefault();
+    setErroLocal("");
+    setLinkPronto(null);
+    const valorOverride = form.valor.trim() ? Number(form.valor.replace(",", ".")) : undefined;
+    if (valorOverride !== undefined && (!Number.isFinite(valorOverride) || valorOverride <= 0)) {
+      setErroLocal(
+        "Informe um valor válido ou deixe o campo em branco para usar o cálculo por dias.",
+      );
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const result = await adminCriarLinkPagamento({
+        data: {
+          session,
+          nome: form.nome,
+          cpf: form.cpf,
+          whatsapp: form.whatsapp,
+          dias,
+          ...(valorOverride !== undefined ? { valor: valorOverride } : {}),
+          uf: form.uf,
+        },
+      });
+      if (!result.success) {
+        setErroLocal(result.message);
+        return;
+      }
+
+      setLinkPronto(result.record);
+      await carregarLinks();
+      setForm((current) => ({
+        ...LINK_PAGAMENTO_INICIAL,
+        diasSelect: current.diasSelect,
+        diasCustom: current.diasCustom,
+        uf: current.uf,
+      }));
+    } catch (error) {
+      setErroLocal(error instanceof Error ? error.message : "Não foi possível gerar o link.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function urlCurta(code: string) {
+    return `${window.location.origin}/pagar/${code}`;
+  }
+
+  return (
+    <div className="mt-4 space-y-4">
+      <form
+        onSubmit={(e) => void gerar(e)}
+        className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
+      >
+        <h2 className="text-lg font-bold text-slate-900">Link de pagamento</h2>
+        <p className="mt-1 text-sm text-slate-500">
+          Gera um link curto pra mandar no WhatsApp. O cliente só gera o Pix e paga.
+        </p>
+
+        <div className="mt-5 grid gap-4 sm:grid-cols-2">
+          <label className="text-sm font-medium text-slate-700 sm:col-span-2">
+            Nome
+            <input
+              className={fieldClass()}
+              value={form.nome}
+              onChange={(e) => setForm((current) => ({ ...current, nome: e.target.value }))}
+              autoComplete="name"
+              placeholder="Nome do cliente"
+              required
+            />
+          </label>
+
+          <label className="text-sm font-medium text-slate-700">
+            CPF
+            <input
+              className={fieldClass()}
+              value={form.cpf}
+              onChange={(e) =>
+                setForm((current) => ({ ...current, cpf: mascaraCpf(e.target.value) }))
+              }
+              inputMode="numeric"
+              autoComplete="off"
+              placeholder="000.000.000-00"
+              required
+            />
+          </label>
+
+          <label className="text-sm font-medium text-slate-700">
+            WhatsApp (opcional)
+            <input
+              className={fieldClass()}
+              value={form.whatsapp}
+              onChange={(e) =>
+                setForm((current) => ({ ...current, whatsapp: mascaraTelefone(e.target.value) }))
+              }
+              inputMode="tel"
+              autoComplete="tel"
+              placeholder="(11) 99999-9999"
+            />
+          </label>
+
+          <div className="space-y-2">
+            <label className="block text-sm font-medium text-slate-700">
+              Dias
+              <select
+                className={fieldClass()}
+                value={form.diasSelect}
+                onChange={(e) => setForm((current) => ({ ...current, diasSelect: e.target.value }))}
+              >
+                {PLANOS_DIAS.map((plano) => (
+                  <option key={plano.dias} value={String(plano.dias)}>
+                    {labelDias(plano.dias)} — {formatarPreco(plano.preco)}
+                  </option>
+                ))}
+                <option value="custom">Outro número de dias…</option>
+              </select>
+            </label>
+            {form.diasSelect === "custom" ? (
+              <input
+                className={fieldClass()}
+                type="number"
+                min={1}
+                max={365}
+                step={1}
+                value={form.diasCustom}
+                onChange={(e) => setForm((current) => ({ ...current, diasCustom: e.target.value }))}
+                placeholder="Quantidade de dias (1 a 365)"
+                required
+              />
+            ) : null}
+          </div>
+
+          <label className="text-sm font-medium text-slate-700">
+            Valor (R$) — opcional
+            <input
+              className={fieldClass()}
+              type="number"
+              min={0.01}
+              step={0.01}
+              value={form.valor}
+              onChange={(e) => setForm((current) => ({ ...current, valor: e.target.value }))}
+              placeholder={precoPorDias(dias).toFixed(2)}
+            />
+          </label>
+
+          <label className="text-sm font-medium text-slate-700">
+            UF
+            <select
+              className={fieldClass()}
+              value={form.uf}
+              onChange={(e) => setForm((current) => ({ ...current, uf: e.target.value }))}
+            >
+              {UFS.map((uf) => (
+                <option key={uf} value={uf}>
+                  {uf}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="text-sm font-medium text-slate-700">
+            Conta de pagamento
+            <input className={fieldClass()} value="Cyberhub (PIX)" readOnly />
+          </label>
+        </div>
+
+        <div className="mt-4 rounded-xl border border-emerald-100 bg-emerald-50/70 px-3 py-3 text-sm text-slate-700">
+          Resumo: <strong>{labelDias(dias)}</strong> · <strong>{formatarPreco(valor)}</strong> ·{" "}
+          Cyberhub (PIX)
+        </div>
+
+        {erroLocal ? (
+          <p
+            role="alert"
+            className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+          >
+            {erroLocal}
+          </p>
+        ) : null}
+
+        <button
+          type="submit"
+          disabled={busy}
+          className="mt-4 rounded-lg bg-[#00995D] px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50"
+        >
+          {busy ? "Gerando link…" : "Gerar link curto"}
+        </button>
+
+        {linkPronto ? (
+          <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50/60 p-4">
+            <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">
+              Link pronto
+            </p>
+            <p className="mt-1 break-all font-mono text-sm text-slate-800">
+              {urlCurta(linkPronto.code)}
+            </p>
+            <p className="mt-1 text-xs text-slate-600">
+              {linkPronto.name} · {labelDias(linkPronto.days)} · {formatarPreco(linkPronto.amount)}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void copiar(urlCurta(linkPronto.code), "novo")}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
+              >
+                {copiado === "novo" ? "Copiado!" : "Copiar link"}
+              </button>
+              <a
+                href={urlCurta(linkPronto.code)}
+                target="_blank"
+                rel="noreferrer"
+                className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-50"
+              >
+                Abrir página
+              </a>
+              {linkPronto.whatsapp ? (
+                <a
+                  href={whatsappLinkX1(
+                    linkPronto.whatsapp,
+                    linkPronto.name,
+                    urlCurta(linkPronto.code),
+                    linkPronto.amount,
+                    linkPronto.days,
+                  )}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="rounded-lg bg-[#00995D] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90"
+                >
+                  Enviar no WhatsApp
+                </a>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+      </form>
+
+      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="text-sm font-bold text-slate-900">Links recentes</h3>
+          <button
+            type="button"
+            disabled={reloading}
+            onClick={() => void carregarLinks()}
+            className="text-xs font-semibold text-emerald-700 hover:underline disabled:opacity-50"
+          >
+            {reloading ? "Atualizando…" : "Atualizar"}
+          </button>
+        </div>
+
+        {lista.length > 0 ? (
+          <ul className="mt-3 divide-y divide-slate-100">
+            {lista.map((item) => (
+              <li
+                key={item.code}
+                className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="truncate font-medium text-slate-800">{item.name}</p>
+                    <span
+                      className={
+                        item.paymentStatus === "paid"
+                          ? "rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800"
+                          : "rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                      }
+                    >
+                      {item.paymentStatus === "paid" ? "Pago" : "Aguardando"}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    {item.days}d · {formatarPreco(item.amount)} · Cyberhub · /pagar/{item.code}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void copiar(urlCurta(item.code), item.code)}
+                  className="shrink-0 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50"
+                >
+                  {copiado === item.code ? "Copiado!" : "Copiar"}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-3 text-sm text-slate-400">Nenhum link gerado ainda.</p>
+        )}
+      </section>
+    </div>
   );
 }
 

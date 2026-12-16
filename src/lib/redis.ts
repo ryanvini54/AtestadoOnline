@@ -66,4 +66,5 @@ export const REDIS_KEYS = {
   convites: "meuatestado:convites-v1",
   pagamentos: "meuatestado:pagamentos-v1",
   checkoutLinks: "meuatestado:checkout-links-v1",
+  pixLinks: "meuatestado:pix-links-v1",
 } as const;

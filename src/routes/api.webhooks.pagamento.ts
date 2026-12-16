@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import type {} from "@tanstack/react-start";
 import { readEnv } from "@/lib/env";
+import { marcarLinkPagamentoPago } from "@/lib/link-pagamento-store";
 import { buscarTransacao } from "@/lib/payment-gateway";
 import { marcarPagoPorCpf } from "@/lib/admin-store";
 import {
@@ -135,6 +136,17 @@ export const Route = createFileRoute("/api/webhooks/pagamento")({
               netAmount: net,
             });
             if (!updated) return jsonResponse({ ok: false, missing: true }, 404);
+
+            const pixLinkCode =
+              updated.pixLinkCode ||
+              (typeof meta.pix_link_code === "string" ? meta.pix_link_code.trim() : "");
+            if (pixLinkCode) {
+              try {
+                await marcarLinkPagamentoPago(pixLinkCode, updated.transactionId, paidAt);
+              } catch (error) {
+                console.error("[webhook/pagamento] marcar link de pagamento falhou", error);
+              }
+            }
 
             try {
               await enviarPedidoUtmify(

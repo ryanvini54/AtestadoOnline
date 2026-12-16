@@ -41,6 +41,7 @@ import {
   verifySigiloWebhookToken,
 } from "../src/lib/sigilo-webhook.ts";
 import { enviarPedidoUtmify } from "../src/lib/utmify.ts";
+import { PIX_REUSE_WINDOW_MS, toPublicPixLink } from "../src/lib/link-pagamento-store.ts";
 import { buscarValidacao } from "../src/lib/validacao-store.ts";
 
 const adminEnv = ["ADMIN_PASSWORD", "ADMIN_SESSION_SECRET"] as const;
@@ -539,4 +540,43 @@ test("webhook processing lock admits only one concurrent claim", async () => {
   const afterRelease = await acquirePagamentoConfirmationLock(orderId);
   assert.ok(afterRelease);
   await releasePagamentoConfirmationLock(orderId, afterRelease);
+});
+
+test("public PIX link projection strips PII and hides expired PIX payloads", () => {
+  const created = Date.parse("2026-12-16T12:00:00.000Z");
+  const record = {
+    code: "AbCdEf12",
+    createdAt: "2026-12-16T11:55:00.000Z",
+    name: "Paciente Teste",
+    cpf: "52998224725",
+    whatsapp: "5511987654321",
+    uf: "SP",
+    days: 2,
+    amount: 29.9,
+    paymentStatus: "pending" as const,
+    orderId: "ord_internal_123",
+    transactionId: "txn_internal_456",
+    emv: "00020126580014br.gov.bcb.pix0136example",
+    qrImage: "data:image/png;base64,iVBORw0KGgo=",
+    pixGeneratedAt: new Date(created).toISOString(),
+  };
+
+  const active = toPublicPixLink(record, created + 5 * 60 * 1000);
+  assert.equal("cpf" in active, false);
+  assert.equal("whatsapp" in active, false);
+  assert.equal("orderId" in active, false);
+  assert.equal("transactionId" in active, false);
+  assert.equal(active.emv, record.emv);
+  assert.equal(active.qrImage, record.qrImage);
+
+  const expired = toPublicPixLink(record, created + PIX_REUSE_WINDOW_MS + 1);
+  assert.equal(expired.emv, undefined);
+  assert.equal(expired.qrImage, undefined);
+
+  const paid = toPublicPixLink(
+    { ...record, paymentStatus: "paid", paidAt: "2026-12-16T12:05:00.000Z" },
+    created + 5 * 60 * 1000,
+  );
+  assert.equal(paid.paymentStatus, "paid");
+  assert.equal(paid.emv, undefined);
 });
