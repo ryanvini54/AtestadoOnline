@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-const MIN_WEBHOOK_SECRET_BYTES = 32;
+const MIN_WEBHOOK_SECRET_BYTES = 16;
 
 export function webhookSecretConfigured(secret: string | undefined): secret is string {
   return Boolean(secret && Buffer.byteLength(secret, "utf8") >= MIN_WEBHOOK_SECRET_BYTES);

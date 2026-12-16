@@ -457,6 +457,8 @@ test("webhook signature rejects missing, short-secret, and altered signatures", 
   const signature = `sha256=${createHmac("sha256", secret).update(rawBody, "utf8").digest("hex")}`;
 
   assert.equal(webhookSecretConfigured(secret), true);
+  assert.equal(webhookSecretConfigured("whsec_testprovidersecret123"), true);
+  assert.equal(webhookSecretConfigured("whsec_short15by"), false);
   assert.equal(webhookSecretConfigured("short"), false);
   assert.equal(verifyPaymentWebhookSignature(rawBody, signature, secret), true);
   assert.equal(verifyPaymentWebhookSignature(rawBody, null, secret), false);
