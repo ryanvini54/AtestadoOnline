@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation } from "@tanstack/react-router";
 import {
   getAnalyticsSessionId,
@@ -19,7 +19,18 @@ declare global {
   }
 }
 
-const META_PIXEL_ID = "27637643522558360";
+export const META_PIXEL_ID = "1210583617963577";
+
+export const META_PIXEL_INIT_SCRIPT = `!function(f,b,e,v,n,t,s)
+{if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+n.callMethod.apply(n,arguments):n.queue.push(arguments)};
+if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
+n.queue=[];t=b.createElement(e);t.async=!0;
+t.src=v;s=b.getElementsByTagName(e)[0];
+s.parentNode.insertBefore(t,s)}(window, document,'script',
+'https://connect.facebook.net/en_US/fbevents.js');
+fbq('init', '${META_PIXEL_ID}');
+fbq('track', 'PageView');`;
 const GOOGLE_ADS_ID = "AW-18353960781";
 /** Conversão Google Ads — "Enviar formulário de lead" */
 const GOOGLE_ADS_LEAD_SEND_TO = "AW-18353960781/EMu9CIfmw9ccEM3u7K9E";
@@ -64,6 +75,20 @@ function carregarUtmifyUtms() {
 export function TrackingPixels() {
   const consent = useAnalyticsConsent();
   const pathname = useLocation({ select: (location) => location.pathname });
+  const lastTrackedPathnameRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (lastTrackedPathnameRef.current === null) {
+      lastTrackedPathnameRef.current = pathname;
+      return;
+    }
+    if (lastTrackedPathnameRef.current === pathname) return;
+    lastTrackedPathnameRef.current = pathname;
+    if (shouldTrackAnalyticsPath(pathname)) {
+      window.fbq?.("track", "PageView");
+    }
+  }, [pathname]);
 
   useEffect(() => {
     if (consent !== "granted" || !shouldTrackAnalyticsPath(pathname)) return;
@@ -74,31 +99,6 @@ export function TrackingPixels() {
     // Google Ads (gtag)
     carregarGtag();
     window.gtag?.("event", "page_view");
-
-    // Meta Pixel
-    if (!window.fbq) {
-      const f = window;
-      const b = document;
-      const e = "script";
-      const v = "https://connect.facebook.net/en_US/fbevents.js";
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const n: any = (f.fbq = function (...args: unknown[]) {
-        if (n.callMethod) n.callMethod(...args);
-        else n.queue.push(args);
-      });
-      if (!f._fbq) f._fbq = n;
-      n.push = n;
-      n.loaded = true;
-      n.version = "2.0";
-      n.queue = [] as unknown[];
-      const t = b.createElement(e) as HTMLScriptElement;
-      t.async = true;
-      t.src = v;
-      const s = b.getElementsByTagName(e)[0];
-      s?.parentNode?.insertBefore(t, s);
-    }
-    window.fbq?.("init", META_PIXEL_ID);
-    window.fbq?.("track", "PageView");
 
     // Utmify — UTMs (Google Ads + demais fontes)
     carregarUtmifyUtms();
@@ -118,12 +118,6 @@ export function TrackingPixels() {
       for (const id of ["gtag-js", "utmify-utms", "utmify-pixel"]) {
         document.getElementById(id)?.remove();
       }
-      const metaScript = document.querySelector<HTMLScriptElement>(
-        'script[src="https://connect.facebook.net/en_US/fbevents.js"]',
-      );
-      metaScript?.remove();
-      window.fbq = undefined;
-      window._fbq = undefined;
       window.gtag = undefined;
       window.dataLayer = undefined;
     };
@@ -212,7 +206,7 @@ export function trackMetaEvent(
   params?: Record<string, unknown>,
 ) {
   try {
-    if (!hasAnalyticsConsent() || typeof window === "undefined" || !window.fbq) return;
+    if (typeof window === "undefined" || !window.fbq) return;
     if (params) window.fbq("track", event, params);
     else window.fbq("track", event);
   } catch {
@@ -274,10 +268,14 @@ export function trackFunnelEvent(
   step?: number,
 ) {
   try {
-    if (!hasAnalyticsConsent() || typeof window === "undefined") return;
+    if (typeof window === "undefined") return;
     const params = typeof step === "number" ? { step } : undefined;
-    window.gtag?.("event", event, params);
-    window.fbq?.("trackCustom", event, params);
+    if (hasAnalyticsConsent()) {
+      window.gtag?.("event", event, params);
+    }
+    if (shouldTrackAnalyticsPath(window.location.pathname)) {
+      window.fbq?.("trackCustom", event, params);
+    }
   } catch {
     /* analytics is best-effort */
   }
