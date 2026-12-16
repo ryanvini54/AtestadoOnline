@@ -20,7 +20,6 @@ import {
   adminMarcarStatus,
   adminRevogarConsentimento,
 } from "@/lib/admin.functions";
-import { adminCriarLinkSigilo, adminListarLinksSigilo } from "@/lib/sigilo-checkout.functions";
 import { getHospitalById, HOSPITALS } from "@/lib/hospitais";
 import { MOTIVOS_SAUDE } from "@/lib/cid-categorias";
 import { UFS, mascaraCep, mascaraCpf, mascaraTelefone } from "@/lib/funnel-utils";
@@ -303,7 +302,7 @@ function AdminDashboard() {
   const [filtroStatus, setFiltroStatus] = useState<"todos" | "preview" | "pago" | "entregue">(
     "todos",
   );
-  const [tab, setTab] = useState<"leads" | "link" | "pagamento" | "manual" | "acessos">("leads");
+  const [tab, setTab] = useState<"leads" | "link" | "manual" | "acessos">("leads");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState("");
   const [leadModal, setLeadModal] = useState<Lead | null>(null);
@@ -758,7 +757,6 @@ function AdminDashboard() {
             [
               ["leads", `Clientes (${leads.length})`],
               ["link", "Link cliente"],
-              ["pagamento", "Link pagar"],
               ["manual", "Criar manual"],
               ["acessos", `Triagem (${stats?.totalAcessos ?? 0})`],
             ] as const
@@ -777,8 +775,6 @@ function AdminDashboard() {
         </div>
 
         {tab === "link" && session ? <FormularioLinkCliente session={session} /> : null}
-
-        {tab === "pagamento" && session ? <FormularioLinkPagamento session={session} /> : null}
 
         {tab === "manual" && session ? (
           <FormularioManual
@@ -1452,320 +1448,6 @@ function FormularioLinkCliente({ session }: { session: string }) {
                   /c/{it.slug}
                 </button>
                 <span className="text-xs text-slate-400">{it.nome || "—"}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-    </form>
-  );
-}
-
-type LinkPagamentoResumo = {
-  code: string;
-  createdAt: string;
-  name: string;
-  days: number;
-  amount: number;
-  paymentStatus: "pending" | "paid";
-  paidAt?: string;
-};
-
-const LINK_PAGAMENTO_INICIAL = {
-  nome: "",
-  cpf: "",
-  whatsapp: "",
-  dias: "1",
-  valor: "",
-  uf: "SP",
-};
-
-function FormularioLinkPagamento({ session }: { session: string }) {
-  const [form, setForm] = useState(LINK_PAGAMENTO_INICIAL);
-  const [lista, setLista] = useState<LinkPagamentoResumo[]>([]);
-  const [linkPronto, setLinkPronto] = useState<LinkPagamentoResumo | null>(null);
-  const [erroLocal, setErroLocal] = useState("");
-  const [copiado, setCopiado] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const dias = Math.min(365, Math.max(1, Number(form.dias) || 1));
-  const valorInformado = Number(form.valor.replace(",", "."));
-  const valor =
-    form.valor.trim() && Number.isFinite(valorInformado) && valorInformado > 0
-      ? valorInformado
-      : precoPorDias(dias);
-
-  useEffect(() => {
-    let active = true;
-    void adminListarLinksSigilo({ data: { session } })
-      .then((result) => {
-        if (!active) return;
-        if (result.success) setLista(result.items);
-        else setErroLocal(result.message);
-      })
-      .catch((error) => {
-        if (active) {
-          setErroLocal(
-            error instanceof Error ? error.message : "Não foi possível carregar os links.",
-          );
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [session]);
-
-  async function copiar(text: string, code: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiado(code);
-      window.setTimeout(() => setCopiado(""), 2000);
-    } catch {
-      setErroLocal("Não foi possível copiar. Selecione o endereço e copie manualmente.");
-    }
-  }
-
-  async function gerar(e: React.FormEvent) {
-    e.preventDefault();
-    setErroLocal("");
-    setLinkPronto(null);
-    const valorOverride = form.valor.trim() ? Number(form.valor.replace(",", ".")) : undefined;
-    if (valorOverride !== undefined && !Number.isFinite(valorOverride)) {
-      setErroLocal(
-        "Informe um valor válido ou deixe o campo em branco para usar o cálculo por dias.",
-      );
-      return;
-    }
-
-    setBusy(true);
-    try {
-      const result = await adminCriarLinkSigilo({
-        data: {
-          session,
-          nome: form.nome,
-          cpf: form.cpf,
-          whatsapp: form.whatsapp,
-          dias,
-          ...(valorOverride !== undefined ? { valor: valorOverride } : {}),
-          uf: form.uf,
-        },
-      });
-      if (!result.success) {
-        setErroLocal(result.message);
-        return;
-      }
-
-      setLinkPronto(result.record);
-      const latest = await adminListarLinksSigilo({ data: { session } });
-      if (latest.success) setLista(latest.items);
-      setForm((current) => ({ ...LINK_PAGAMENTO_INICIAL, dias: current.dias, uf: current.uf }));
-    } catch (error) {
-      setErroLocal(error instanceof Error ? error.message : "Não foi possível gerar o link.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function urlCurta(code: string) {
-    return `${window.location.origin}/pagar/${code}`;
-  }
-
-  return (
-    <form
-      onSubmit={(e) => void gerar(e)}
-      className="mt-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
-    >
-      <h2 className="text-lg font-bold text-slate-900">Link de pagamento</h2>
-      <p className="mt-1 text-sm text-slate-500">
-        Gere um link curto para compartilhar. Ao abrir, o cliente será encaminhado ao checkout
-        hospedado da SigiloPay.
-      </p>
-
-      <div className="mt-5 grid gap-4 sm:grid-cols-2">
-        <label className="text-sm font-medium text-slate-700 sm:col-span-2">
-          Nome
-          <input
-            className={fieldClass()}
-            value={form.nome}
-            onChange={(e) => setForm((current) => ({ ...current, nome: e.target.value }))}
-            autoComplete="name"
-            required
-          />
-        </label>
-
-        <label className="text-sm font-medium text-slate-700">
-          CPF
-          <input
-            className={fieldClass()}
-            value={form.cpf}
-            onChange={(e) =>
-              setForm((current) => ({ ...current, cpf: mascaraCpf(e.target.value) }))
-            }
-            inputMode="numeric"
-            autoComplete="off"
-            required
-          />
-        </label>
-
-        <label className="text-sm font-medium text-slate-700">
-          WhatsApp (opcional)
-          <input
-            className={fieldClass()}
-            value={form.whatsapp}
-            onChange={(e) =>
-              setForm((current) => ({ ...current, whatsapp: mascaraTelefone(e.target.value) }))
-            }
-            inputMode="tel"
-            autoComplete="tel"
-          />
-        </label>
-
-        <label className="text-sm font-medium text-slate-700">
-          Dias
-          <input
-            className={fieldClass()}
-            type="number"
-            min={1}
-            max={365}
-            step={1}
-            value={form.dias}
-            onChange={(e) => setForm((current) => ({ ...current, dias: e.target.value }))}
-            required
-          />
-        </label>
-
-        <label className="text-sm font-medium text-slate-700">
-          Valor (R$) — opcional
-          <input
-            className={fieldClass()}
-            type="number"
-            min={0.01}
-            step={0.01}
-            value={form.valor}
-            onChange={(e) => setForm((current) => ({ ...current, valor: e.target.value }))}
-            placeholder={precoPorDias(dias).toFixed(2)}
-          />
-        </label>
-
-        <label className="text-sm font-medium text-slate-700">
-          UF
-          <select
-            className={fieldClass()}
-            value={form.uf}
-            onChange={(e) => setForm((current) => ({ ...current, uf: e.target.value }))}
-          >
-            {UFS.map((uf) => (
-              <option key={uf} value={uf}>
-                {uf}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="text-sm font-medium text-slate-700">
-          Conta de pagamento
-          <input className={fieldClass()} value="SigiloPay" readOnly />
-        </label>
-      </div>
-
-      <div className="mt-4 rounded-xl border border-emerald-100 bg-emerald-50/70 px-3 py-3 text-sm text-slate-700">
-        Resumo: <strong>{labelDias(dias)}</strong> · <strong>{formatarPreco(valor)}</strong> ·{" "}
-        SigiloPay
-      </div>
-      <p className="mt-2 text-xs leading-relaxed text-slate-500">
-        Sem valor personalizado, usamos o cálculo atual por dias. O CPF é enviado à SigiloPay para
-        preencher o checkout e não é guardado na lista de links. O pagamento cobre uma avaliação
-        profissional; não garante emissão de documento.
-      </p>
-
-      {erroLocal ? (
-        <p
-          role="alert"
-          className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
-        >
-          {erroLocal}
-        </p>
-      ) : null}
-
-      <button
-        type="submit"
-        disabled={busy}
-        className="mt-4 rounded-lg bg-[#00995D] px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50"
-      >
-        {busy ? "Criando checkout…" : "Gerar link curto"}
-      </button>
-
-      {linkPronto ? (
-        <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50/60 p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">
-            Link pronto
-          </p>
-          <p className="mt-1 break-all font-mono text-sm text-slate-800">
-            {urlCurta(linkPronto.code)}
-          </p>
-          <p className="mt-1 text-xs text-slate-600">
-            {linkPronto.name} · {labelDias(linkPronto.days)} · {formatarPreco(linkPronto.amount)}
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => void copiar(urlCurta(linkPronto.code), "novo")}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
-            >
-              {copiado === "novo" ? "Copiado!" : "Copiar link"}
-            </button>
-            <a
-              href={urlCurta(linkPronto.code)}
-              target="_blank"
-              rel="noreferrer"
-              className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-50"
-            >
-              Abrir checkout
-            </a>
-          </div>
-        </div>
-      ) : null}
-
-      {lista.length > 0 ? (
-        <div className="mt-6 border-t border-slate-100 pt-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-            Links recentes
-          </p>
-          <ul className="mt-2 divide-y divide-slate-100">
-            {lista.map((item) => (
-              <li
-                key={item.code}
-                className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"
-              >
-                <div className="min-w-0">
-                  <p className="truncate font-medium text-slate-800">{item.name}</p>
-                  <p className="text-xs text-slate-500">
-                    {labelDias(item.days)} · {formatarPreco(item.amount)} ·{" "}
-                    {new Date(item.createdAt).toLocaleDateString("pt-BR")}
-                  </p>
-                  <p
-                    className={
-                      item.paymentStatus === "paid"
-                        ? "text-xs font-semibold text-emerald-700"
-                        : "text-xs text-amber-700"
-                    }
-                  >
-                    {item.paymentStatus === "paid"
-                      ? "Pagamento confirmado"
-                      : "Aguardando pagamento"}
-                  </p>
-                  <p className="break-all font-mono text-xs text-slate-500">
-                    {urlCurta(item.code)}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void copiar(urlCurta(item.code), item.code)}
-                  className="shrink-0 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50"
-                >
-                  {copiado === item.code ? "Copiado!" : "Copiar"}
-                </button>
               </li>
             ))}
           </ul>

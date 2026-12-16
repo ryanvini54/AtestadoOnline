@@ -1,23 +1,189 @@
 import { createFileRoute } from "@tanstack/react-router";
 import type {} from "@tanstack/react-start";
+import { readEnv } from "@/lib/env";
+import { buscarTransacao } from "@/lib/payment-gateway";
+import { marcarPagoPorCpf } from "@/lib/admin-store";
+import {
+  acquirePagamentoConfirmationLock,
+  atualizarPagamento,
+  buscarPagamentoPorOrder,
+  buscarPagamentoPorTxn,
+  releasePagamentoConfirmationLock,
+} from "@/lib/pagamento-store";
+import { enviarPedidoUtmify, toUtmifyUtc } from "@/lib/utmify";
+import {
+  isVerifiedPaidTransaction,
+  readBoundedWebhookBody,
+  verifyPaymentWebhookSignature,
+  webhookSecretConfigured,
+} from "@/lib/payment-webhook-security";
+
+const MAX_BODY_BYTES = 1_000_000;
+
+function jsonResponse(body: Record<string, unknown>, status: number) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
 
 /**
- * Endpoint legado desativado — pagamentos Pix agora utilizam SigiloPay (/api/webhooks/sigilopay).
+ * Webhook de confirmação PIX (Cyberhub v1.6.0).
+ * Configure no painel da Cyberhub: POST https://www.meuatestado.co/api/webhooks/pagamento
+ * Evento: pix.in.confirmation
  */
 export const Route = createFileRoute("/api/webhooks/pagamento")({
   server: {
     handlers: {
-      POST: async () =>
-        new Response(
-          JSON.stringify({
-            ok: false,
-            message: "Gateway legado desativado. Utilize /api/webhooks/sigilopay.",
-          }),
-          {
-            status: 410,
-            headers: { "Content-Type": "application/json" },
-          },
-        ),
+      POST: async ({ request }) => {
+        const secret = readEnv("CYBERHUB_WEBHOOK_SECRET") || readEnv("GATEWAY_WEBHOOK_SECRET");
+        if (!webhookSecretConfigured(secret)) {
+          console.error("[webhook/pagamento] CYBERHUB_WEBHOOK_SECRET ausente ou fraca");
+          return jsonResponse({ ok: false }, 503);
+        }
+
+        const contentLength = Number(request.headers.get("content-length") || 0);
+        if (contentLength > MAX_BODY_BYTES) return jsonResponse({ ok: false }, 413);
+        const body = await readBoundedWebhookBody(request, MAX_BODY_BYTES, "[webhook/pagamento]");
+        if (!body) return jsonResponse({ ok: false }, 413);
+        if (
+          !verifyPaymentWebhookSignature(body, request.headers.get("x-webhook-signature"), secret)
+        ) {
+          return jsonResponse({ ok: false }, 401);
+        }
+
+        let payload: {
+          id?: string;
+          type?: string;
+          data?: Record<string, unknown>;
+        };
+        try {
+          const parsed = JSON.parse(
+            new TextDecoder("utf-8", { fatal: true }).decode(body),
+          ) as unknown;
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            return jsonResponse({ ok: false }, 400);
+          }
+          payload = parsed as typeof payload;
+        } catch {
+          return jsonResponse({ ok: false }, 400);
+        }
+
+        const data = payload.data;
+        if (!data || typeof data !== "object" || Array.isArray(data)) {
+          return jsonResponse({ ok: false }, 400);
+        }
+
+        if (String(payload.type || "") !== "pix.in.confirmation") {
+          return jsonResponse({ ok: true, ignored: true }, 200);
+        }
+
+        const meta =
+          data.metadata && typeof data.metadata === "object" && !Array.isArray(data.metadata)
+            ? (data.metadata as Record<string, unknown>)
+            : {};
+        const orderId = String(meta.order_id || meta.orderId || "").trim();
+        const eventTransactionIds = [
+          data.transactionId,
+          data.transaction_id,
+          data.id,
+          data.externalId,
+          data.external_id,
+        ]
+          .filter((value): value is string => typeof value === "string")
+          .map((value) => value.trim())
+          .filter(Boolean);
+
+        try {
+          let reg = orderId ? await buscarPagamentoPorOrder(orderId) : null;
+          for (const transactionId of eventTransactionIds) {
+            if (reg) break;
+            reg = await buscarPagamentoPorTxn(transactionId);
+          }
+
+          if (!reg) return jsonResponse({ ok: false, missing: true }, 404);
+          if (
+            !eventTransactionIds.some((id) => id === reg?.transactionId || id === reg?.externalId)
+          ) {
+            return jsonResponse({ ok: false }, 400);
+          }
+          if (reg.status === "paid") return jsonResponse({ ok: true, already: true }, 200);
+
+          const lockToken = await acquirePagamentoConfirmationLock(reg.orderId);
+          if (!lockToken) return jsonResponse({ ok: true, duplicate: true }, 200);
+          const lockedOrderId = reg.orderId;
+
+          try {
+            reg = await buscarPagamentoPorOrder(lockedOrderId);
+            if (!reg) return jsonResponse({ ok: false, missing: true }, 404);
+            if (reg.status === "paid") return jsonResponse({ ok: true, already: true }, 200);
+
+            const remote = await buscarTransacao(reg.transactionId);
+            if (!isVerifiedPaidTransaction(reg.transactionId, reg.amountCents, remote)) {
+              console.error("[webhook/pagamento] status, transação ou valor divergente");
+              return jsonResponse({ ok: false }, 409);
+            }
+
+            const paidAt = remote.paidAt || new Date().toISOString();
+            const fee = remote.feeAmount ?? reg.feeAmount;
+            const net = remote.netAmount ?? Math.max(0, reg.amount - fee);
+            const updated = await atualizarPagamento(reg.orderId, {
+              status: "paid",
+              paidAt,
+              paidAtUtc: toUtmifyUtc(paidAt),
+              feeAmount: fee,
+              netAmount: net,
+            });
+            if (!updated) return jsonResponse({ ok: false, missing: true }, 404);
+
+            try {
+              await enviarPedidoUtmify(
+                {
+                  orderId: updated.orderId,
+                  status: "paid",
+                  createdAtUtc: updated.createdAtUtc,
+                  approvedDateUtc: toUtmifyUtc(paidAt),
+                  customer: {
+                    name: updated.customer.name,
+                    email: updated.customer.email,
+                    phone: updated.customer.phone,
+                    document: updated.customer.document,
+                    ip: updated.customer.ip,
+                  },
+                  products: updated.products,
+                  tracking: updated.tracking,
+                  totalPriceInCents: updated.amountCents,
+                  gatewayFeeInCents: Math.round(fee * 100),
+                  userCommissionInCents: Math.round(net * 100),
+                },
+                updated.analyticsConsent === true,
+              );
+            } catch (error) {
+              console.error("[webhook/pagamento] envio Utmify falhou", error);
+            }
+
+            const document = updated.customer.document.replace(/\D/g, "");
+            if (document.length === 11) {
+              try {
+                await marcarPagoPorCpf(document);
+              } catch (error) {
+                console.error("[webhook/pagamento] marcar admin falhou", error);
+              }
+            }
+
+            return jsonResponse({ ok: true }, 200);
+          } finally {
+            try {
+              await releasePagamentoConfirmationLock(lockedOrderId, lockToken);
+            } catch (error) {
+              console.error("[webhook/pagamento] liberar idempotência falhou", error);
+            }
+          }
+        } catch (error) {
+          console.error("[webhook/pagamento] processamento falhou", error);
+          return jsonResponse({ ok: false }, 503);
+        }
+      },
     },
   },
 });

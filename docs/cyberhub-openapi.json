@@ -1,0 +1,2525 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Cyberhub",
+    "description": "Bem-vindo à documentação da **Cyberhub**.\n\nAPI REST para **receber pagamentos** (Cash In) e **realizar saques** (Cash Out) via PIX, além de **transferência interna** entre contas Cyberhub, consultar saldo e receber notificações em tempo real por **webhooks**.\n\n## Base URL\n\n```\nhttps://api.usecyberhub.com/v1\n```\n\n## Autenticação\n\nTodas as requisições exigem uma **API Key** enviada no header `X-API-Key`:\n\n```http\nX-API-Key: sua_api_key_aqui\n```\n\nGere e gerencie suas chaves no painel administrativo, em **API Keys**. Mantenha a chave privada em segredo — nunca a exponha no frontend.\n\n**Restrição por IP**\n\nVocê pode limitar cada API Key a IPs ou CIDRs específicos no painel. Se a chave tiver bloqueio ativo e a requisição vier de um IP não autorizado, a API responde **HTTP 403**:\n\n```json\n{\n  \"error\": true,\n  \"message\": \"IP não autorizado para esta API Key.\",\n  \"status\": 403\n}\n```\n\n## Métodos de pagamento\n\n| Método | Descrição | Confirmação |\n| --- | --- | --- |\n| **PIX** | Pagamento instantâneo via QR Code | Em segundos |\n\n**Fluxo recomendado**\n\n1. **Crie uma transação** no método de pagamento desejado.\n2. **Apresente o QR Code** ao cliente para pagamento.\n3. **Receba a confirmação** automaticamente via webhook `pix.in.confirmation`.\n4. **Consulte o saldo** e **solicite saques** quando precisar.\n5. (Opcional) Use **transferência interna** para mover saldo entre contas Cyberhub sem PIX externo.\n\n## Status das transações\n\n| Status | Significado |\n| --- | --- |\n| `PENDING` | Aguardando pagamento |\n| `APPROVED` | Pago e confirmado |\n| `EXPIRED` | Expirou sem pagamento |\n| `FAILED` | Recusado ou com falha |\n| `REFUNDED` | Estornado |\n\n**Valores**\n\nTodos os valores monetários são expressos em **reais (BRL)**.\n\n**Split**\n\nNa criação de cobranças PIX você pode informar `splitUser` (e-mail) e `splitTax` (%) para dividir o valor líquido com outra conta Cyberhub após a confirmação do pagamento.\n\n**Transferência interna**\n\nRecurso habilitado por conta no painel. Transfere saldo instantaneamente entre contas Cyberhub (por e-mail), com limite máximo configurável e sem taxa de adquirente.\n\n**Suporte**\n\nDúvidas? Fale com **support@usecyberhub.com**.",
+    "version": "1.6.0",
+    "contact": {
+      "name": "Suporte Cyberhub",
+      "email": "support@usecyberhub.com"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://api.usecyberhub.com/v1",
+      "description": "Produção"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Cobranças",
+      "description": "Recebimento de pagamentos via PIX: criação de cobranças e consulta de transações."
+    },
+    {
+      "name": "Saldo",
+      "description": "Consulta do saldo disponível da organização."
+    },
+    {
+      "name": "Saques",
+      "description": "Solicitação e acompanhamento de saques (transferências) via PIX."
+    },
+    {
+      "name": "Transferências internas",
+      "description": "Transferência de saldo entre contas Cyberhub (por e-mail). Requer o recurso habilitado na conta. Sem PIX externo — débito e crédito instantâneos no saldo."
+    },
+    {
+      "name": "Webhooks",
+      "description": "Gerenciamento dos webhooks: cadastro, atualização e remoção dos endpoints que recebem notificações."
+    },
+    {
+      "name": "Eventos de Webhook",
+      "description": "Referência dos eventos enviados para a sua URL.\n\nCada notificação é enviada por **POST** e inclui o header `X-Webhook-Signature`, que deve ser validado usando o `secret` retornado na criação do webhook. Sempre responda com **HTTP 200** para confirmar o recebimento.\n\n**MED / contestação PIX** (`data.reversalKind = \"med\"`):\n\n| Evento | Situação | `data.status` |\n| --- | --- | --- |\n| `pix.in.reversal.processing` | MED aberta (em disputa) | `MED` |\n| `pix.in.reversal.cancelled` | MED vencida (rejeitada/cancelada — cobrança permanece válida) | `APPROVED` |\n| `pix.in.reversal.confirmation` | MED perdida (estorno confirmado / chargeback) | `CHARGEBACK` |"
+    }
+  ],
+  "x-tagGroups": [
+    {
+      "name": "CASH IN",
+      "tags": [
+        "Cobranças"
+      ]
+    },
+    {
+      "name": "CASH OUT",
+      "tags": [
+        "Saldo",
+        "Saques",
+        "Transferências internas"
+      ]
+    },
+    {
+      "name": "Webhooks",
+      "tags": [
+        "Webhooks",
+        "Eventos de Webhook"
+      ]
+    }
+  ],
+  "paths": {
+    "/payments/transactions": {
+      "post": {
+        "tags": [
+          "Cobranças"
+        ],
+        "summary": "Criar transação PIX",
+        "description": "Cria uma nova transação PIX e retorna o código QR Code para pagamento.\n\nO QR Code retornado deve ser exibido para o cliente realizar o pagamento instantâneo.\n\n**Split (opcional)**\n\nInforme `splitUser` (e-mail de uma conta Cyberhub) e `splitTax` (porcentagem) para dividir o valor líquido creditado após a confirmação do pagamento. A porcentagem incide sobre o líquido (após taxas/retenção). O beneficiário precisa existir e estar ativo; não pode ser a mesma conta da API Key.\n",
+        "operationId": "createPixTransaction",
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostPixTransactionRequest"
+              },
+              "examples": {
+                "basic": {
+                  "summary": "Transação PIX básica",
+                  "value": {
+                    "amount": 100,
+                    "customerName": "João Silva",
+                    "customerPhone": "119853646233",
+                    "customerDocument": "179.539.020-44",
+                    "customerEmail": "joao@example.com",
+                    "description": "Pagamento de serviço"
+                  }
+                },
+                "complete": {
+                  "summary": "Transação PIX completa",
+                  "value": {
+                    "amount": 250.5,
+                    "customerName": "Maria Santos",
+                    "customerEmail": "maria@example.com",
+                    "customerPhone": "5511999999999",
+                    "customerDocument": "12345678901",
+                    "customerDocumentType": "cpf",
+                    "description": "Pagamento de produto",
+                    "metadata": {
+                      "product_id": "123",
+                      "order_id": "ORD-456"
+                    }
+                  }
+                },
+                "withSplit": {
+                  "summary": "Transação PIX com split",
+                  "value": {
+                    "amount": 100,
+                    "customerName": "João Silva",
+                    "customerEmail": "joao@example.com",
+                    "customerPhone": "5511999999999",
+                    "customerDocument": "12345678901",
+                    "description": "Pedido com divisão",
+                    "splitUser": "parceiro@email.com",
+                    "splitTax": 30
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Transação PIX criada com sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostPixTransactionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
+    "/payments/transactions/{id}": {
+      "get": {
+        "tags": [
+          "Cobranças"
+        ],
+        "summary": "Buscar transação por ID",
+        "description": "Retorna os detalhes de uma transação específica",
+        "operationId": "getTransactionById",
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "ID da transação",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detalhes da transação",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetTransactionByIdResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/payments/withdrawals": {
+      "get": {
+        "tags": [
+          "Saques"
+        ],
+        "summary": "Listar saques",
+        "description": "Lista todas as solicitações de saque",
+        "operationId": "listWithdrawals",
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "processing",
+                "approved",
+                "rejected"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 10
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lista de saques",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Withdrawal"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Saques"
+        ],
+        "summary": "Criar solicitação de saque",
+        "description": "Cria uma nova solicitação de saque PIX.\n\nO valor (`amount`) deve ser informado em reais (BRL).",
+        "operationId": "createWithdrawal",
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "amount",
+                  "pixKey",
+                  "pixKeyType"
+                ],
+                "properties": {
+                  "amount": {
+                    "type": "number",
+                    "format": "float",
+                    "minimum": 0.01,
+                    "description": "Valor da transação em reais",
+                    "example": 100
+                  },
+                  "pixKey": {
+                    "type": "string",
+                    "example": "teste@example.com"
+                  },
+                  "pixKeyType": {
+                    "type": "string",
+                    "enum": [
+                      "CPF",
+                      "CNPJ",
+                      "EMAIL",
+                      "PHONE",
+                      "RANDOM"
+                    ],
+                    "example": "EMAIL"
+                  },
+                  "description": {
+                    "type": "string",
+                    "example": "Saque para conta pessoal"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Saque criado com sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Withdrawal"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/payments/internal-transfers": {
+      "get": {
+        "tags": [
+          "Transferências internas"
+        ],
+        "summary": "Listar transferências internas",
+        "description": "Lista o histórico de transferências internas (enviadas e recebidas) da conta autenticada.\n\nRequer o recurso **habilitado** na conta. O limite máximo por transferência e o status do recurso vêm em `meta`.",
+        "operationId": "listInternalTransfers",
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 1,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 10,
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lista de transferências internas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetInternalTransfersResponse"
+                },
+                "examples": {
+                  "success": {
+                    "summary": "Lista com paginação",
+                    "value": {
+                      "success": true,
+                      "data": [
+                        {
+                          "id": "xfer_a1b2c3d4e5f6789012345678abcdef01",
+                          "referenceId": "xfer_a1b2c3d4e5f6789012345678abcdef01",
+                          "direction": "out",
+                          "amount": 50,
+                          "counterpartEmail": "destinatario@email.com",
+                          "counterpartName": "Conta Destino",
+                          "status": "completed",
+                          "createdAt": "2026-10-07 09:15:00"
+                        }
+                      ],
+                      "pagination": {
+                        "page": 1,
+                        "limit": 10,
+                        "total": 1,
+                        "totalPages": 1
+                      },
+                      "meta": {
+                        "enabled": true,
+                        "maxAmount": 1000,
+                        "minAmount": 0.01
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Transferências internas"
+        ],
+        "summary": "Criar transferência interna",
+        "description": "Transfere saldo da conta da API Key para outra conta Cyberhub identificada por e-mail.\n\n**Regras (iguais ao painel)**\n\n- Recurso precisa estar **habilitado** na conta remetente.\n- Valor mínimo: `R$ 0,01`. Máximo: configurável por conta (padrão `R$ 1.000,00`).\n- Saldo disponível considera saques `pending` (não permite transferir o que está reservado).\n- Não é possível transferir para a própria conta.\n- Destinatário precisa existir e estar ativo.\n- Cooldown de alguns segundos entre transferências.\n- Sem taxa de adquirente — débito e crédito instantâneos.\n\nO valor (`amount`) deve ser informado em reais (BRL), com até 2 casas decimais.",
+        "operationId": "createInternalTransfer",
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostInternalTransferRequest"
+              },
+              "examples": {
+                "basic": {
+                  "summary": "Transferência por e-mail",
+                  "value": {
+                    "recipientEmail": "destinatario@email.com",
+                    "amount": 50
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Transferência realizada com sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostInternalTransferResponse"
+                },
+                "examples": {
+                  "success": {
+                    "summary": "Transferência concluída",
+                    "value": {
+                      "success": true,
+                      "message": "Transferência realizada com sucesso.",
+                      "data": {
+                        "id": "xfer_a1b2c3d4e5f6789012345678abcdef01",
+                        "referenceId": "xfer_a1b2c3d4e5f6789012345678abcdef01",
+                        "amount": 50,
+                        "recipientEmail": "destinatario@email.com",
+                        "recipientName": "Conta Destino",
+                        "status": "completed",
+                        "createdAt": "2026-10-07T12:15:00+00:00"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Destinatário não encontrado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": true,
+                  "message": "Destinatário não encontrado. Verifique o e-mail.",
+                  "status": 404
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Cooldown entre transferências",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": true,
+                  "message": "Aguarde alguns segundos antes de fazer outra transferência.",
+                  "status": 429
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/balance": {
+      "get": {
+        "tags": [
+          "Saldo"
+        ],
+        "summary": "Obter saldo disponível",
+        "description": "Retorna o saldo disponível para saque da organização",
+        "operationId": "getBalance",
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saldo obtido com sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "balance": {
+                          "type": "number",
+                          "format": "float",
+                          "description": "Saldo disponível para saque",
+                          "example": 1500.5
+                        },
+                        "currency": {
+                          "type": "string",
+                          "example": "BRL"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
+    "/webhooks": {
+      "get": {
+        "tags": [
+          "Webhooks"
+        ],
+        "summary": "Listar webhooks",
+        "description": "Lista todos os webhooks configurados e eventos disponíveis",
+        "operationId": "listWebhooks",
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lista de webhooks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetWebhooksResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Webhooks"
+        ],
+        "summary": "Criar webhook",
+        "description": "Cria um novo webhook para receber notificações de eventos.\n\nO webhook será chamado via POST sempre que um evento configurado ocorrer.\nUm header `X-Webhook-Signature` será incluído para validação usando o `secret` retornado.\n",
+        "operationId": "createWebhook",
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostWebhookRequest"
+              },
+              "examples": {
+                "basic": {
+                  "summary": "Webhook básico",
+                  "value": {
+                    "name": "Meu Webhook",
+                    "url": "https://example.com/webhook",
+                    "events": [
+                      "pix.in.confirmation",
+                      "pix.out.confirmation"
+                    ],
+                    "isActive": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Webhook criado com sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostWebhookResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/webhooks/{id}": {
+      "get": {
+        "tags": [
+          "Webhooks"
+        ],
+        "summary": "Buscar webhook por ID",
+        "description": "Retorna os detalhes de um webhook específico",
+        "operationId": "getWebhookById",
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "ID do webhook",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detalhes do webhook",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetWebhookByIdResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Webhooks"
+        ],
+        "summary": "Atualizar webhook",
+        "description": "Atualiza um webhook existente",
+        "operationId": "updateWebhook",
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchWebhookRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Webhook atualizado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatchWebhookResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Webhooks"
+        ],
+        "summary": "Deletar webhook",
+        "description": "Remove um webhook",
+        "operationId": "deleteWebhook",
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Webhook deletado com sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Webhook deletado com sucesso"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {
+    "pix.in.processing": {
+      "post": {
+        "tags": [
+          "Eventos de Webhook"
+        ],
+        "summary": "PIX em processamento",
+        "description": "Webhook disparado quando um pagamento PIX é criado e está aguardando pagamento.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookPayload"
+              },
+              "examples": {
+                "processing": {
+                  "summary": "PIX em processamento",
+                  "value": {
+                    "id": "evt_691255f9e5f0e",
+                    "type": "pix.in.processing",
+                    "created_at": "2025-11-10T18:15:37-03:00",
+                    "data": {
+                      "id": "31c7a7bd-e115-42be-bc69-adc7698b5ef7",
+                      "externalId": "31c7a7bd-e115-42be-bc69-adc7698b5ef7",
+                      "referenceCode": "REF368071",
+                      "endToEndId": null,
+                      "transactionId": "txn_691255f8eb4a844a394848df7e4db",
+                      "status": "PENDING",
+                      "type": "CHARGE",
+                      "internalStatus": "pending",
+                      "amount": 100,
+                      "percentFee": 0,
+                      "fixedFee": 1.41,
+                      "totalFee": 1.41,
+                      "netAmount": 98.59,
+                      "feeAmount": 1.41,
+                      "currency": "BRL",
+                      "customerName": "João Silva",
+                      "customerEmail": "joao@example.com",
+                      "customerDocument": "12345678901",
+                      "customerPhone": "11999999999",
+                      "createdAt": "2025-11-10T18:15:37-03:00",
+                      "metadata": {
+                        "order_id": "ORD-123"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Webhook recebido com sucesso"
+          }
+        }
+      }
+    },
+    "pix.in.confirmation": {
+      "post": {
+        "tags": [
+          "Eventos de Webhook"
+        ],
+        "summary": "PIX confirmado",
+        "description": "Webhook disparado quando um pagamento PIX é confirmado e creditado na conta. Este é o evento mais importante!",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookPayload"
+              },
+              "examples": {
+                "approved": {
+                  "summary": "Pagamento aprovado",
+                  "value": {
+                    "id": "evt_6912564189161",
+                    "type": "pix.in.confirmation",
+                    "created_at": "2025-11-10T18:16:49-03:00",
+                    "data": {
+                      "id": "31c7a7bd-e115-42be-bc69-adc7698b5ef7",
+                      "externalId": "31c7a7bd-e115-42be-bc69-adc7698b5ef7",
+                      "referenceCode": "REF368071",
+                      "endToEndId": "E9040088820251110211649633553268",
+                      "transactionId": "txn_691255f8eb4a844a394848df7e4db",
+                      "status": "APPROVED",
+                      "type": "CHARGE",
+                      "internalStatus": "approved",
+                      "amount": 100,
+                      "percentFee": 0,
+                      "fixedFee": 1.41,
+                      "totalFee": 1.41,
+                      "netAmount": 98.59,
+                      "feeAmount": 1.41,
+                      "currency": "BRL",
+                      "customerName": "João Silva",
+                      "customerEmail": "joao@example.com",
+                      "customerDocument": "12345678901",
+                      "customerPhone": "11999999999",
+                      "createdAt": "2025-11-10T18:15:37-03:00",
+                      "paymentAt": "2025-11-10T18:16:49-03:00",
+                      "metadata": {
+                        "order_id": "ORD-123"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Webhook recebido com sucesso"
+          }
+        }
+      }
+    },
+    "pix.in.expired": {
+      "post": {
+        "tags": [
+          "Eventos de Webhook"
+        ],
+        "summary": "PIX expirado",
+        "description": "Webhook disparado quando um QR Code PIX expira sem pagamento.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookPayload"
+              },
+              "examples": {
+                "expired": {
+                  "summary": "Pagamento expirado",
+                  "value": {
+                    "id": "evt_6912567890123",
+                    "type": "pix.in.expired",
+                    "created_at": "2025-11-10T19:00:00-03:00",
+                    "data": {
+                      "id": "31c7a7bd-e115-42be-bc69-adc7698b5ef7",
+                      "transactionId": "txn_691255f8eb4a844a394848df7e4db",
+                      "status": "EXPIRED",
+                      "type": "CHARGE",
+                      "internalStatus": "expired",
+                      "amount": 100,
+                      "currency": "BRL",
+                      "customerName": "João Silva",
+                      "customerEmail": "joao@example.com",
+                      "createdAt": "2025-11-10T18:15:37-03:00"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Webhook recebido com sucesso"
+          }
+        }
+      }
+    },
+    "pix.in.failed": {
+      "post": {
+        "tags": [
+          "Eventos de Webhook"
+        ],
+        "summary": "PIX falhou",
+        "description": "Webhook disparado quando um pagamento é rejeitado ou falha.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookPayload"
+              },
+              "examples": {
+                "failed": {
+                  "summary": "Pagamento falhou",
+                  "value": {
+                    "id": "evt_6912567890456",
+                    "type": "pix.in.failed",
+                    "created_at": "2025-11-10T19:05:00-03:00",
+                    "data": {
+                      "id": "31c7a7bd-e115-42be-bc69-adc7698b5ef7",
+                      "transactionId": "txn_691255f8eb4a844a394848df7e4db",
+                      "status": "FAILED",
+                      "type": "CHARGE",
+                      "internalStatus": "failed",
+                      "amount": 100,
+                      "currency": "BRL",
+                      "reason": "Pagamento rejeitado",
+                      "customerName": "João Silva",
+                      "customerEmail": "joao@example.com",
+                      "createdAt": "2025-11-10T18:15:37-03:00"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Webhook recebido com sucesso"
+          }
+        }
+      }
+    },
+    "pix.in.reversal.processing": {
+      "post": {
+        "tags": [
+          "Eventos de Webhook"
+        ],
+        "summary": "MED em disputa",
+        "description": "Webhook disparado quando uma **MED** (contestação PIX) é **aberta** / entra em disputa.\n\n- `data.status`: `MED`\n- `data.reversalKind`: `med`\n- A cobrança fica sob contestação até o desfecho (`cancelled` = vencida, `confirmation` = perdida).",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookPayload"
+              },
+              "examples": {
+                "med_open": {
+                  "summary": "MED em disputa (aberta)",
+                  "value": {
+                    "id": "evt_preview",
+                    "type": "pix.in.reversal.processing",
+                    "created_at": "2026-10-07T09:40:27-03:00",
+                    "data": {
+                      "id": "txn_6ac60984ed6581d14f91a48b90ca9",
+                      "externalId": "txn_6ac60984ed6581d14f91a48b90ca9",
+                      "status": "MED",
+                      "type": "CHARGE",
+                      "amount": 45,
+                      "createdAt": "2026-10-07 05:57:42",
+                      "currency": "BRL",
+                      "reversalKind": "med",
+                      "endToEndId": "E18236120202610070858s14691eb2e7",
+                      "paymentAt": "2026-10-07 05:59:50"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Webhook recebido com sucesso"
+          }
+        }
+      }
+    },
+    "pix.in.reversal.confirmation": {
+      "post": {
+        "tags": [
+          "Eventos de Webhook"
+        ],
+        "summary": "MED perdida",
+        "description": "Webhook disparado quando a **MED** é **perdida** (contestação procedente / chargeback confirmado).\n\n- `data.status`: `CHARGEBACK`\n- `data.reversalKind`: `med`\n- O valor da cobrança deixa de permanecer como crédito definitivo (estorno confirmado).",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookPayload"
+              },
+              "examples": {
+                "med_lost": {
+                  "summary": "MED perdida (chargeback)",
+                  "value": {
+                    "id": "evt_preview",
+                    "type": "pix.in.reversal.confirmation",
+                    "created_at": "2026-10-07T09:40:54-03:00",
+                    "data": {
+                      "id": "txn_6aab2cac9c09f1990c1374c283d46",
+                      "externalId": "txn_6aab2cac9c09f1990c1374c283d46",
+                      "status": "CHARGEBACK",
+                      "type": "CHARGE",
+                      "amount": 400,
+                      "createdAt": "2026-09-16 20:56:29",
+                      "currency": "BRL",
+                      "reversalKind": "med",
+                      "endToEndId": "E243131022026091623588dOIDU3HRt2",
+                      "paymentAt": "2026-09-16 20:58:48"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Webhook recebido com sucesso"
+          }
+        }
+      }
+    },
+    "pix.in.reversal.cancelled": {
+      "post": {
+        "tags": [
+          "Eventos de Webhook"
+        ],
+        "summary": "MED vencida",
+        "description": "Webhook disparado quando uma **MED** é **vencida** (contestação rejeitada/cancelada em favor do recebedor).\n\n- `data.status`: `APPROVED` (a cobrança permanece válida)\n- `data.reversalKind`: `med`\n- O estorno **não** se confirma.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookPayload"
+              },
+              "examples": {
+                "med_won": {
+                  "summary": "MED vencida (contestação rejeitada)",
+                  "value": {
+                    "id": "evt_preview",
+                    "type": "pix.in.reversal.cancelled",
+                    "created_at": "2026-10-07T09:41:06-03:00",
+                    "data": {
+                      "id": "txn_6ac52f0a342396809c0787e35eec3",
+                      "externalId": "txn_6ac52f0a342396809c0787e35eec3",
+                      "status": "APPROVED",
+                      "type": "CHARGE",
+                      "amount": 34,
+                      "createdAt": "2026-10-06 14:25:31",
+                      "currency": "BRL",
+                      "reversalKind": "med",
+                      "endToEndId": "E18236120202610061725s196ce80733",
+                      "paymentAt": "2026-10-06 14:26:07"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Webhook recebido com sucesso"
+          }
+        }
+      }
+    },
+    "pix.out.processing": {
+      "post": {
+        "tags": [
+          "Eventos de Webhook"
+        ],
+        "summary": "Saque em processamento",
+        "description": "Webhook disparado quando um saque é solicitado e está sendo processado.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookPayload"
+              },
+              "examples": {
+                "processing": {
+                  "summary": "Saque em processamento",
+                  "value": {
+                    "id": "evt_7a8b9c1d2e3f4a",
+                    "type": "pix.out.processing",
+                    "created_at": "2026-01-15T14:32:18-03:00",
+                    "data": {
+                      "withdrawalId": "wd_7a8b9c1d2e3f4b5c6d7e8f",
+                      "transactionId": "trf_7a8b9c1d2e3f4b5c6d7e8f9a0b1c2d",
+                      "status": "pending",
+                      "type": "CHARGE",
+                      "internalStatus": "pending",
+                      "amount": 1500,
+                      "totalAmount": 1500,
+                      "createdAt": "2026-01-15 14:32:18",
+                      "pixKey": "11987654321",
+                      "pixKeyType": "cpf",
+                      "description": "Saque para conta pessoal",
+                      "currency": "BRL"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Webhook recebido com sucesso"
+          }
+        }
+      }
+    },
+    "pix.out.confirmation": {
+      "post": {
+        "tags": [
+          "Eventos de Webhook"
+        ],
+        "summary": "Saque confirmado",
+        "description": "Webhook disparado quando um saque é confirmado e processado com sucesso.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookPayload"
+              },
+              "examples": {
+                "approved": {
+                  "summary": "Saque aprovado",
+                  "value": {
+                    "id": "evt_7a8b9c1d2e3f5b",
+                    "type": "pix.out.confirmation",
+                    "created_at": "2026-01-15T14:35:22-03:00",
+                    "data": {
+                      "endToEndId": "E20260115202415000000001234567890",
+                      "withdrawalId": "wd_7a8b9c1d2e3f4b5c6d7e8f",
+                      "status": "paid",
+                      "type": "CHARGE",
+                      "internalStatus": "approved",
+                      "amount": 1500,
+                      "createdAt": "2026-01-15 14:32:18",
+                      "paymentAt": "2026-01-15 14:35:20",
+                      "pixKey": "11987654321",
+                      "pixKeyType": "cpf",
+                      "currency": "BRL"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Webhook recebido com sucesso"
+          }
+        }
+      }
+    },
+    "pix.out.failure": {
+      "post": {
+        "tags": [
+          "Eventos de Webhook"
+        ],
+        "summary": "Saque falhou",
+        "description": "Webhook disparado quando um saque falha no processamento.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookPayload"
+              },
+              "examples": {
+                "failed": {
+                  "summary": "Saque falhou",
+                  "value": {
+                    "id": "evt_6912567890890",
+                    "type": "pix.out.failure",
+                    "created_at": "2025-11-10T19:40:00-03:00",
+                    "data": {
+                      "id": "wd_6912567890124",
+                      "withdrawalId": "wd_6912567890124",
+                      "transactionId": "trf_6912567890124",
+                      "status": "FAILED",
+                      "type": "SEND",
+                      "internalStatus": "failed",
+                      "amount": 100,
+                      "currency": "BRL",
+                      "pixKey": "teste@example.com",
+                      "pixKeyType": "EMAIL",
+                      "description": "Saque para conta pessoal",
+                      "reason": "Chave PIX inválida",
+                      "createdAt": "2025-11-10T19:30:00-03:00"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Webhook recebido com sucesso"
+          }
+        }
+      }
+    },
+    "pix.out.reversal": {
+      "post": {
+        "tags": [
+          "Eventos de Webhook"
+        ],
+        "summary": "Saque estornado",
+        "description": "Webhook disparado quando um saque é estornado.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookPayload"
+              },
+              "examples": {
+                "reversed": {
+                  "summary": "Saque estornado",
+                  "value": {
+                    "id": "evt_6912567890234",
+                    "type": "pix.out.reversal",
+                    "created_at": "2025-11-10T20:00:00-03:00",
+                    "data": {
+                      "id": "wd_6912567890124",
+                      "withdrawalId": "wd_6912567890124",
+                      "transactionId": "trf_6912567890124",
+                      "status": "REVERSED",
+                      "type": "SEND",
+                      "internalStatus": "reversed",
+                      "amount": 100,
+                      "currency": "BRL",
+                      "reason": "Estorno solicitado",
+                      "createdAt": "2025-11-10T19:30:00-03:00"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Webhook recebido com sucesso"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ApiKeyAuth": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key",
+        "description": "Sua API Key pública ou privada.\n\nVocê pode obter suas chaves no painel administrativo em API Keys.\n"
+      }
+    },
+    "schemas": {
+      "PostPixTransactionRequest": {
+        "type": "object",
+        "required": [
+          "amount",
+          "customerName",
+          "customerEmail",
+          "customerPhone",
+          "customerDocument"
+        ],
+        "properties": {
+          "amount": {
+            "type": "number",
+            "format": "float",
+            "minimum": 0.01,
+            "description": "Valor da transação em reais",
+            "example": 100
+          },
+          "customerName": {
+            "type": "string",
+            "description": "Nome do cliente",
+            "example": "João Silva"
+          },
+          "customerEmail": {
+            "type": "string",
+            "format": "email",
+            "description": "Email do cliente",
+            "example": "joao@example.com"
+          },
+          "customerPhone": {
+            "type": "string",
+            "description": "Telefone do cliente (formato internacional)",
+            "example": "5511999999999"
+          },
+          "customerDocument": {
+            "type": "string",
+            "description": "CPF ou CNPJ do cliente",
+            "example": "12345678901"
+          },
+          "customerDocumentType": {
+            "type": "string",
+            "enum": [
+              "cpf",
+              "cnpj"
+            ],
+            "default": "cpf",
+            "description": "Tipo de documento"
+          },
+          "description": {
+            "type": "string",
+            "description": "Descrição da transação",
+            "example": "Pagamento de serviço"
+          },
+          "splitUser": {
+            "type": "string",
+            "format": "email",
+            "description": "E-mail da conta Cyberhub que receberá a divisão do valor líquido (opcional). Deve ser uma conta existente e ativa, diferente da conta da transação.",
+            "example": "parceiro@email.com"
+          },
+          "splitTax": {
+            "type": "number",
+            "format": "float",
+            "minimum": 0.01,
+            "maximum": 100,
+            "description": "Porcentagem da divisão sobre o valor líquido creditado (obrigatório se `splitUser` for informado)",
+            "example": 30
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Metadados adicionais (opcional)",
+            "additionalProperties": true,
+            "example": {
+              "product_id": "123",
+              "order_id": "ORD-456"
+            }
+          }
+        }
+      },
+      "PostPixTransactionResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "example": true
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "ID interno da transação",
+                "example": "txn_690aaf8f9acbae5e44e465af817e5"
+              },
+              "external_id": {
+                "type": "string",
+                "description": "ID externo (Pagar.me)",
+                "example": "eb13a725-3105-4c43-9d7d-64ce2840f24e"
+              },
+              "referenceCode": {
+                "type": "string",
+                "description": "Código de referência",
+                "example": "REF101130"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "PENDING",
+                  "APPROVED",
+                  "EXPIRED",
+                  "FAILED",
+                  "REFUNDED"
+                ],
+                "example": "PENDING"
+              },
+              "amount": {
+                "type": "number",
+                "format": "float",
+                "example": 100
+              },
+              "currency": {
+                "type": "string",
+                "example": "BRL"
+              },
+              "paymentMethod": {
+                "type": "string",
+                "example": "pix"
+              },
+              "pix": {
+                "type": "object",
+                "properties": {
+                  "qrCode": {
+                    "type": "object",
+                    "properties": {
+                      "emv": {
+                        "type": "string",
+                        "description": "Código PIX em formato EMV",
+                        "example": "00020126860014br.gov.bcb.pix..."
+                      },
+                      "image": {
+                        "type": "string",
+                        "description": "QR Code em base64 (opcional)",
+                        "format": "data-uri"
+                      }
+                    }
+                  },
+                  "txid": {
+                    "type": "string",
+                    "description": "TXID do PIX"
+                  },
+                  "expirationDate": {
+                    "type": "integer",
+                    "description": "Timestamp de expiração"
+                  }
+                }
+              },
+              "customerName": {
+                "type": "string",
+                "example": "João Silva"
+              },
+              "customerEmail": {
+                "type": "string",
+                "example": "joao@example.com"
+              },
+              "feeDetails": {
+                "type": "object",
+                "properties": {
+                  "totalFee": {
+                    "type": "number",
+                    "example": 5
+                  },
+                  "userFeeAmount": {
+                    "type": "number",
+                    "example": 2.5
+                  },
+                  "calculationType": {
+                    "type": "string",
+                    "example": "percentage"
+                  },
+                  "feeBreakdown": {
+                    "type": "object"
+                  }
+                }
+              },
+              "netAmount": {
+                "type": "number",
+                "example": 95
+              },
+              "splitUser": {
+                "type": "string",
+                "format": "email",
+                "description": "E-mail do beneficiário do split (quando informado na criação)",
+                "example": "parceiro@email.com"
+              },
+              "splitTax": {
+                "type": "number",
+                "format": "float",
+                "description": "Porcentagem do split aplicada sobre o líquido (quando informado na criação)",
+                "example": 30
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time",
+                "example": "2025-11-06T15:20:14Z"
+              }
+            }
+          }
+        }
+      },
+      "GetTransactionByIdResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "example": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/Transaction"
+          }
+        }
+      },
+      "PostWebhookRequest": {
+        "type": "object",
+        "required": [
+          "url",
+          "events"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Nome do webhook (opcional)",
+            "example": "Meu Webhook de Pagamentos"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "URL que receberá as notificações",
+            "example": "https://example.com/webhook"
+          },
+          "events": {
+            "type": "array",
+            "description": "Lista de eventos para monitorar",
+            "items": {
+              "type": "string",
+              "enum": [
+                "pix.in.processing",
+                "pix.in.confirmation",
+                "pix.in.expired",
+                "pix.in.failed",
+                "pix.in.reversal.processing",
+                "pix.in.reversal.confirmation",
+                "pix.in.reversal.cancelled",
+                "pix.out.processing",
+                "pix.out.confirmation",
+                "pix.out.failure",
+                "pix.out.reversal"
+              ]
+            },
+            "example": [
+              "pix.in.confirmation",
+              "pix.out.confirmation"
+            ]
+          },
+          "isActive": {
+            "type": "boolean",
+            "default": true,
+            "description": "Se o webhook está ativo"
+          }
+        }
+      },
+      "PatchWebhookRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Nome do webhook",
+            "example": "Meu Webhook Atualizado"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "URL que receberá as notificações",
+            "example": "https://example.com/webhook"
+          },
+          "events": {
+            "type": "array",
+            "description": "Lista de eventos para monitorar",
+            "items": {
+              "type": "string",
+              "enum": [
+                "pix.in.processing",
+                "pix.in.confirmation",
+                "pix.in.expired",
+                "pix.in.failed",
+                "pix.in.reversal.processing",
+                "pix.in.reversal.confirmation",
+                "pix.in.reversal.cancelled",
+                "pix.out.processing",
+                "pix.out.confirmation",
+                "pix.out.failure",
+                "pix.out.reversal"
+              ]
+            }
+          },
+          "isActive": {
+            "type": "boolean",
+            "description": "Se o webhook está ativo"
+          },
+          "regenerateSecret": {
+            "type": "boolean",
+            "description": "Se true, gera um novo secret",
+            "example": false
+          }
+        }
+      },
+      "PostWebhookResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "example": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/Webhook"
+          }
+        }
+      },
+      "GetWebhooksResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "example": true
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "webhooks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Webhook"
+                }
+              },
+              "availableEvents": {
+                "type": "object",
+                "description": "Eventos disponíveis para configuração",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "example": {
+                  "pix.in.processing": "PIX recebido - em processamento (PENDING)",
+                  "pix.in.confirmation": "PIX recebido - confirmado e creditado (APPROVED)",
+                  "pix.in.expired": "PIX recebido - expirado (EXPIRED)",
+                  "pix.in.failed": "PIX recebido - falhou (FAILED)",
+                  "pix.in.reversal.processing": "MED em disputa (aberta) — status MED",
+                  "pix.in.reversal.confirmation": "MED perdida (chargeback) — status CHARGEBACK",
+                  "pix.in.reversal.cancelled": "MED vencida (contestação rejeitada) — status APPROVED",
+                  "pix.out.processing": "Saque/Transferência - em processamento",
+                  "pix.out.confirmation": "Saque/Transferência - confirmado (APPROVED)",
+                  "pix.out.failure": "Saque/Transferência - falhou (FAILED)",
+                  "pix.out.reversal": "Saque/Transferência - estornado"
+                }
+              },
+              "total": {
+                "type": "integer",
+                "example": 2
+              }
+            }
+          }
+        }
+      },
+      "GetWebhookByIdResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "example": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/Webhook"
+          }
+        }
+      },
+      "PatchWebhookResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "example": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/Webhook"
+          }
+        }
+      },
+      "Transaction": {
+        "type": "object",
+        "description": "Modelo de transação usado em listagens e buscas",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "ID interno da transação",
+            "example": "txn_690aaf8f9acbae5e44e465af817e5"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "CHARGE",
+              "SEND"
+            ],
+            "description": "Tipo da transação",
+            "example": "CHARGE"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "APPROVED",
+              "EXPIRED",
+              "FAILED",
+              "REFUNDED"
+            ],
+            "description": "Status da transação",
+            "example": "APPROVED"
+          },
+          "amount": {
+            "type": "number",
+            "format": "float",
+            "description": "Valor da transação",
+            "example": 100
+          },
+          "currency": {
+            "type": "string",
+            "example": "BRL"
+          },
+          "paymentMethod": {
+            "type": "string",
+            "enum": [
+              "pix",
+              "boleto",
+              "credit_card"
+            ],
+            "description": "Método de pagamento",
+            "example": "pix"
+          },
+          "pixKey": {
+            "type": "string",
+            "nullable": true,
+            "description": "Chave PIX (para saques)"
+          },
+          "pixKeyType": {
+            "type": "string",
+            "nullable": true,
+            "description": "Tipo da chave PIX"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true,
+            "description": "Descrição da transação"
+          },
+          "customerName": {
+            "type": "string",
+            "description": "Nome do cliente"
+          },
+          "customerEmail": {
+            "type": "string",
+            "description": "Email do cliente"
+          },
+          "customerDocument": {
+            "type": "string",
+            "nullable": true,
+            "description": "CPF ou CNPJ do cliente"
+          },
+          "customerPhone": {
+            "type": "string",
+            "nullable": true,
+            "description": "Telefone do cliente"
+          },
+          "feeAmount": {
+            "type": "number",
+            "format": "float",
+            "description": "Valor da taxa",
+            "example": 5
+          },
+          "netAmount": {
+            "type": "number",
+            "format": "float",
+            "description": "Valor líquido após taxas",
+            "example": 95
+          },
+          "metadata": {
+            "type": "object",
+            "nullable": true,
+            "description": "Metadados adicionais"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Data de criação",
+            "example": "2025-11-06T15:19:54Z"
+          },
+          "paidAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Data de pagamento"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Data de atualização",
+            "example": "2025-11-06T15:20:14Z"
+          }
+        }
+      },
+      "Withdrawal": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "ID do saque",
+            "example": "wd_6912567890124"
+          },
+          "withdrawal_id": {
+            "type": "string",
+            "description": "ID do saque (alias para id)",
+            "example": "wd_6912567890124"
+          },
+          "transactionId": {
+            "type": "string",
+            "description": "ID da transação associada",
+            "example": "trf_6912567890124"
+          },
+          "transaction_id": {
+            "type": "string",
+            "description": "ID da transação associada (alias)",
+            "example": "trf_6912567890124"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "processing",
+              "approved",
+              "rejected",
+              "cancelled"
+            ],
+            "description": "Status do saque",
+            "example": "pending"
+          },
+          "amount": {
+            "type": "number",
+            "format": "float",
+            "description": "Valor do saque em reais",
+            "example": 100
+          },
+          "netAmount": {
+            "type": "number",
+            "format": "float",
+            "description": "Valor líquido (após taxas)",
+            "example": 100
+          },
+          "net_amount": {
+            "type": "number",
+            "format": "float",
+            "description": "Valor líquido (alias)",
+            "example": 100
+          },
+          "fee": {
+            "type": "number",
+            "format": "float",
+            "description": "Taxa do saque",
+            "example": 0
+          },
+          "fee_amount": {
+            "type": "number",
+            "format": "float",
+            "description": "Taxa do saque (alias)",
+            "example": 0
+          },
+          "totalAmount": {
+            "type": "number",
+            "format": "float",
+            "description": "Valor total (valor + taxa)",
+            "example": 100
+          },
+          "pixKey": {
+            "type": "string",
+            "description": "Chave PIX",
+            "example": "teste@example.com"
+          },
+          "pix_key": {
+            "type": "string",
+            "description": "Chave PIX (alias)",
+            "example": "teste@example.com"
+          },
+          "pixKeyType": {
+            "type": "string",
+            "enum": [
+              "CPF",
+              "CNPJ",
+              "EMAIL",
+              "PHONE",
+              "RANDOM"
+            ],
+            "description": "Tipo da chave PIX",
+            "example": "EMAIL"
+          },
+          "pix_key_type": {
+            "type": "string",
+            "enum": [
+              "CPF",
+              "CNPJ",
+              "EMAIL",
+              "PHONE",
+              "RANDOM"
+            ],
+            "description": "Tipo da chave PIX (alias)",
+            "example": "EMAIL"
+          },
+          "description": {
+            "type": "string",
+            "description": "Descrição do saque",
+            "example": "Saque para conta pessoal"
+          },
+          "externalTransactionId": {
+            "type": "string",
+            "nullable": true,
+            "description": "ID externo da transação (Pluggou)",
+            "example": "eb13a725-3105-4c43-9d7d-64ce2840f24e"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Data de criação",
+            "example": "2025-11-10T19:30:00Z"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Data de criação (alias)",
+            "example": "2025-11-10T19:30:00Z"
+          },
+          "processed_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Data de processamento",
+            "example": "2025-11-10T19:35:00Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Data de atualização",
+            "example": "2025-11-10T19:30:00Z"
+          }
+        }
+      },
+      "PostInternalTransferRequest": {
+        "type": "object",
+        "required": [
+          "recipientEmail",
+          "amount"
+        ],
+        "properties": {
+          "recipientEmail": {
+            "type": "string",
+            "format": "email",
+            "description": "E-mail da conta Cyberhub destinatária",
+            "example": "destinatario@email.com"
+          },
+          "amount": {
+            "type": "number",
+            "format": "float",
+            "minimum": 0.01,
+            "description": "Valor a transferir em reais (até 2 casas decimais). Limite máximo conforme configuração da conta.",
+            "example": 50
+          }
+        }
+      },
+      "InternalTransfer": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "ID da transferência (referenceId)",
+            "example": "xfer_a1b2c3d4e5f6789012345678abcdef01"
+          },
+          "referenceId": {
+            "type": "string",
+            "description": "Referência interna da transferência",
+            "example": "xfer_a1b2c3d4e5f6789012345678abcdef01"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "out",
+              "in"
+            ],
+            "description": "Direção: `out` (enviada) ou `in` (recebida). Presente na listagem."
+          },
+          "amount": {
+            "type": "number",
+            "format": "float",
+            "description": "Valor transferido em reais",
+            "example": 50
+          },
+          "recipientEmail": {
+            "type": "string",
+            "format": "email",
+            "description": "E-mail do destinatário (criação)"
+          },
+          "recipientName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Nome do destinatário (criação)"
+          },
+          "counterpartEmail": {
+            "type": "string",
+            "format": "email",
+            "nullable": true,
+            "description": "E-mail da contraparte (listagem)"
+          },
+          "counterpartName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Nome da contraparte (listagem)"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed"
+            ],
+            "description": "Status da transferência (sempre `completed` quando retornada)",
+            "example": "completed"
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "Data/hora da transferência"
+          }
+        }
+      },
+      "PostInternalTransferResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "example": true
+          },
+          "message": {
+            "type": "string",
+            "example": "Transferência realizada com sucesso."
+          },
+          "data": {
+            "$ref": "#/components/schemas/InternalTransfer"
+          }
+        }
+      },
+      "GetInternalTransfersResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "example": true
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InternalTransfer"
+            }
+          },
+          "pagination": {
+            "type": "object",
+            "properties": {
+              "page": {
+                "type": "integer",
+                "example": 1
+              },
+              "limit": {
+                "type": "integer",
+                "example": 10
+              },
+              "total": {
+                "type": "integer",
+                "example": 1
+              },
+              "totalPages": {
+                "type": "integer",
+                "example": 1
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean",
+                "example": true
+              },
+              "maxAmount": {
+                "type": "number",
+                "format": "float",
+                "example": 1000
+              },
+              "minAmount": {
+                "type": "number",
+                "format": "float",
+                "example": 0.01
+              }
+            }
+          }
+        }
+      },
+      "Webhook": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "ID do webhook",
+            "example": "12"
+          },
+          "name": {
+            "type": "string",
+            "nullable": true,
+            "example": "Meu Webhook"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "example": "https://example.com/webhook"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "example": [
+              "pix.in.confirmation",
+              "pix.out.confirmation"
+            ]
+          },
+          "secret": {
+            "type": "string",
+            "description": "Secret para validação de assinatura",
+            "example": "whsec_b26c236e628c7fde29e3897eba7f0f0e94cd1b038bd8d9e5ce4feadcc39b0113"
+          },
+          "isActive": {
+            "type": "boolean",
+            "example": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2025-11-03T16:36:11Z"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2025-11-03T16:54:06Z"
+          }
+        }
+      },
+      "WebhookPayload": {
+        "type": "object",
+        "description": "Estrutura padrão de payload de webhook",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "ID único do evento",
+            "example": "evt_6912564189161"
+          },
+          "type": {
+            "type": "string",
+            "description": "Tipo do evento",
+            "enum": [
+              "pix.in.processing",
+              "pix.in.confirmation",
+              "pix.in.expired",
+              "pix.in.failed",
+              "pix.in.reversal.processing",
+              "pix.in.reversal.confirmation",
+              "pix.in.reversal.cancelled",
+              "pix.out.processing",
+              "pix.out.confirmation",
+              "pix.out.failure",
+              "pix.out.reversal"
+            ],
+            "example": "pix.in.confirmation"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Data/hora do evento",
+            "example": "2025-11-10T18:16:49-03:00"
+          },
+          "data": {
+            "type": "object",
+            "description": "Dados do evento",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "externalId": {
+                "type": "string"
+              },
+              "referenceCode": {
+                "type": "string"
+              },
+              "endToEndId": {
+                "type": "string",
+                "nullable": true,
+                "description": "End-to-End ID do PIX (presente em confirmações)"
+              },
+              "transactionId": {
+                "type": "string",
+                "nullable": true,
+                "description": "ID da transação (presente em processamento)"
+              },
+              "withdrawalId": {
+                "type": "string",
+                "description": "ID do saque"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "PENDING",
+                  "APPROVED",
+                  "EXPIRED",
+                  "FAILED",
+                  "REFUNDED",
+                  "REVERSED",
+                  "PROCESSING",
+                  "MED",
+                  "CHARGEBACK",
+                  "pending",
+                  "paid"
+                ],
+                "description": "Status do evento. Em MED: `MED` (aberta), `APPROVED` (vencida), `CHARGEBACK` (perdida)."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "CHARGE",
+                  "SEND"
+                ]
+              },
+              "internalStatus": {
+                "type": "string"
+              },
+              "reversalKind": {
+                "type": "string",
+                "nullable": true,
+                "description": "Tipo de estorno/contestação. Em eventos MED: `med`.",
+                "example": "med"
+              },
+              "paymentAt": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true
+              },
+              "amount": {
+                "type": "number"
+              },
+              "percentFee": {
+                "type": "number"
+              },
+              "fixedFee": {
+                "type": "number"
+              },
+              "totalFee": {
+                "type": "number"
+              },
+              "netAmount": {
+                "type": "number"
+              },
+              "feeAmount": {
+                "type": "number"
+              },
+              "totalAmount": {
+                "type": "number"
+              },
+              "currency": {
+                "type": "string"
+              },
+              "customerName": {
+                "type": "string"
+              },
+              "customerEmail": {
+                "type": "string"
+              },
+              "customerDocument": {
+                "type": "string"
+              },
+              "customerPhone": {
+                "type": "string"
+              },
+              "pixKey": {
+                "type": "string"
+              },
+              "pixKeyType": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "metadata": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "created_at",
+          "data"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "boolean",
+            "example": true
+          },
+          "message": {
+            "type": "string",
+            "example": "Mensagem de erro"
+          }
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Requisição inválida",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": true,
+              "message": "O campo amount é obrigatório e deve ser maior que zero"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "Não autenticado",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": true,
+              "message": "API Key inválida, inativa ou expirada"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Acesso negado. A API Key pode ter restrição de IP ativa e a requisição veio de um endereço não autorizado.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "type": "boolean",
+                  "example": true
+                },
+                "message": {
+                  "type": "string",
+                  "example": "IP não autorizado para esta API Key."
+                },
+                "status": {
+                  "type": "integer",
+                  "example": 403
+                }
+              }
+            },
+            "example": {
+              "error": true,
+              "message": "IP não autorizado para esta API Key.",
+              "status": 403
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Recurso não encontrado",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": true,
+              "message": "Transação não encontrada"
+            }
+          }
+        }
+      },
+      "InternalServerError": {
+        "description": "Erro interno do servidor",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": true,
+              "message": "Erro interno do servidor"
+            }
+          }
+        }
+      }
+    }
+  }
+}
