@@ -3,7 +3,7 @@ export type PlanoDias = {
   preco: number;
 };
 
-const PRECO_1_DIA = 19.9;
+const PRECO_1_DIA = 28.9;
 const PRECO_DIA_2_E_3 = 10;
 const PRECO_EXTRA_DIA = 9;
 
@@ -12,7 +12,10 @@ function precoLinear(dias: number) {
   const primeirosAdicionais = Math.min(diasAdicionais, 2);
   const adicionaisRestantes = Math.max(0, diasAdicionais - 2);
   return (
-    PRECO_1_DIA + primeirosAdicionais * PRECO_DIA_2_E_3 + adicionaisRestantes * PRECO_EXTRA_DIA
+    Math.round(
+      (PRECO_1_DIA + primeirosAdicionais * PRECO_DIA_2_E_3 + adicionaisRestantes * PRECO_EXTRA_DIA) *
+        100,
+    ) / 100
   );
 }
 

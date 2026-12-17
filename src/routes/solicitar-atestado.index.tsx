@@ -81,7 +81,6 @@ import {
   type DoctorMascotExpression,
   type DoctorMascotSticker,
 } from "@/components/DoctorMascot";
-import { SalesPopup } from "@/components/SalesPopup";
 
 const TIPO_ATESTADO_PADRAO = "Atestado para Trabalho";
 const FUNNEL_STEP_HISTORY_KEY = "__meuAtestadoStep";
@@ -477,6 +476,7 @@ function Page() {
   const [pixEmv, setPixEmv] = useState<string | null>(null);
   const [pixQrImage, setPixQrImage] = useState<string | null>(null);
   const [pixStatus, setPixStatus] = useState<"idle" | "pending" | "paid">("idle");
+  const [solicitacaoId, setSolicitacaoId] = useState<string | null>(null);
   const [pdfBaixando, setPdfBaixando] = useState(false);
   const bootstrapFeito = useRef(false);
   const pixPaidFired = useRef(false);
@@ -631,6 +631,9 @@ function Page() {
       setClinicas([]);
       setSelecionada(null);
       setClinicasConsultadas(false);
+      setSolicitacaoId(null);
+      setPixOrderId(null);
+      setPixStatus("idle");
       navigate({
         to: "/solicitar-atestado",
         search: {},
@@ -652,6 +655,11 @@ function Page() {
       setClinicas(saved.clinicas);
       setSelecionada(saved.selecionada);
       setClinicasConsultadas(saved.clinicas.length > 0 || !!saved.selecionada);
+      if (saved.solicitacaoId) setSolicitacaoId(saved.solicitacaoId);
+      if (saved.pixOrderId) {
+        setPixOrderId(saved.pixOrderId);
+        setPixStatus("pending");
+      }
       if (saved.currentStep && saved.currentStep >= 2 && saved.currentStep <= 8) {
         setResumeStep(saved.currentStep);
       }
@@ -678,8 +686,10 @@ function Page() {
       selecionada,
       clinicas,
       currentStep: step === 1 && resumeStep ? resumeStep : step,
+      solicitacaoId,
+      pixOrderId,
     });
-  }, [form, selecionada, clinicas, persistReady, resumeStep, step]);
+  }, [form, selecionada, clinicas, persistReady, resumeStep, step, solicitacaoId, pixOrderId]);
 
   useEffect(() => {
     if (!persistReady || !previewImage) return;
@@ -704,7 +714,28 @@ function Page() {
       setCpfStatus("idle");
       return;
     }
-    setCpfStatus(cpfValido(form.cpf) ? "ok" : "invalid");
+    const localOk = cpfValido(form.cpf);
+    if (!localOk) {
+      setCpfStatus("invalid");
+      return;
+    }
+    setCpfStatus("ok");
+    const ctrl = new AbortController();
+    void fetch("/api/v1/cpf/validate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cpf: digits }),
+      signal: ctrl.signal,
+    })
+      .then(async (res) => {
+        if (res.status === 422) {
+          setCpfStatus("invalid");
+        }
+      })
+      .catch(() => {
+        /* fallback mantém validação local matemática */
+      });
+    return () => ctrl.abort();
   }, [form.cpf]);
 
   function onCpfChange(value: string) {
@@ -746,7 +777,7 @@ function Page() {
     if (!gerando) return;
     let rafId = 0;
     const start = performance.now();
-    const NATURAL_MS = 5400;
+    const NATURAL_MS = 1400;
     let ultimoPct = 0;
     let ultimaEtapa = -1;
 
@@ -911,9 +942,10 @@ function Page() {
         25_000,
         "A prévia está demorando mais que o esperado. Verifique sua conexão e tente novamente.",
       );
+      setSolicitacaoId(r.solicitacaoId ?? null);
       const img = await pdfDataUrlToPreviewImage(r.pdf);
       const elapsed = performance.now() - animStartedAt;
-      const MIN_EMIT_DURATION_MS = 5400;
+      const MIN_EMIT_DURATION_MS = 1400;
       if (elapsed < MIN_EMIT_DURATION_MS) {
         await new Promise((resolve) => window.setTimeout(resolve, MIN_EMIT_DURATION_MS - elapsed));
       }
@@ -1089,6 +1121,7 @@ function Page() {
           orderBumpPacote3: form.orderBumpPacote3,
           analyticsConsent: analyticsConsent === "granted",
           hospitalId: form.hospitalId || undefined,
+          solicitacaoId: solicitacaoId || undefined,
           tracking,
         },
       });
@@ -2452,7 +2485,6 @@ function Page() {
           </div>
         )}
       </div>
-      <SalesPopup />
     </div>
   );
 }

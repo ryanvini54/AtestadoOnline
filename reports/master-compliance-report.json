@@ -1,0 +1,179 @@
+{
+  "generatedAt": "2026-12-17T07:22:29.045Z",
+  "project": "Meu Atestado 2.0",
+  "deploymentGateReady": false,
+  "summary": {
+    "total": 16,
+    "passed": 15,
+    "failed": 0,
+    "blocked": 1,
+    "notImplemented": 0,
+    "manualReviewRequired": 0
+  },
+  "bundleScan": {
+    "scannedFiles": 37,
+    "findings": []
+  },
+  "requirements": [
+    {
+      "id": "REQ-01",
+      "category": "public_preservation",
+      "severity": "critical",
+      "description": "Preserve public website visual appearance (CSS/layout intact, no popup additions).",
+      "verificationMethod": "automated_diff_and_css_check",
+      "testRef": "tools/master-compliance-check/integration-tests.spec.ts#REQ-01",
+      "status": "PASS",
+      "evidence": "Verificado com sucesso em tools/master-compliance-check/integration-tests.spec.ts#REQ-01."
+    },
+    {
+      "id": "REQ-02",
+      "category": "fake_social_proof_removal",
+      "severity": "critical",
+      "description": "Completely remove fake 'someone just purchased' social-proof popup component, styles, timers, and random names.",
+      "verificationMethod": "repo_scan_and_dom_check",
+      "testRef": "tools/master-compliance-check/integration-tests.spec.ts#REQ-02",
+      "status": "PASS",
+      "evidence": "Verificado com sucesso em tools/master-compliance-check/integration-tests.spec.ts#REQ-02."
+    },
+    {
+      "id": "REQ-03",
+      "category": "routes_and_modules",
+      "severity": "critical",
+      "description": "All required Core, Verification, Admin, and CRM routes/modules exist and build cleanly.",
+      "verificationMethod": "filesystem_and_build_verification",
+      "testRef": "tools/master-compliance-check/integration-tests.spec.ts#REQ-03",
+      "status": "PASS",
+      "evidence": "Verificado com sucesso em tools/master-compliance-check/integration-tests.spec.ts#REQ-03."
+    },
+    {
+      "id": "REQ-04",
+      "category": "no_hardcoded_metrics",
+      "severity": "critical",
+      "description": "CRM analytics and dashboard numbers derive solely from real database/store records (zero hardcoded production stats).",
+      "verificationMethod": "reconciliation_unit_test",
+      "testRef": "tools/master-compliance-check/integration-tests.spec.ts#REQ-04",
+      "status": "PASS",
+      "evidence": "Verificado com sucesso em tools/master-compliance-check/integration-tests.spec.ts#REQ-04."
+    },
+    {
+      "id": "REQ-05",
+      "category": "secret_exposure",
+      "severity": "critical",
+      "description": "No API keys, webhook secrets, or password hashes exposed in frontend source or built client bundles.",
+      "verificationMethod": "bundle_secret_scan",
+      "testRef": "check.mjs#scanFrontendBundles",
+      "status": "PASS",
+      "evidence": "37 arquivos estáticos verificados com 0 vazamento(s)."
+    },
+    {
+      "id": "REQ-06",
+      "category": "core_crm_sync_and_retry",
+      "severity": "critical",
+      "description": "Core->CRM signed webhook ingestion validates HMAC X-MA-Signature/Timestamp, scrubs clinical fields, prevents duplicates, and tracks retry health.",
+      "verificationMethod": "integration_test",
+      "testRef": "tools/master-compliance-check/integration-tests.spec.ts#REQ-06",
+      "status": "PASS",
+      "evidence": "Verificado com sucesso em tools/master-compliance-check/integration-tests.spec.ts#REQ-06."
+    },
+    {
+      "id": "REQ-07",
+      "category": "funnel_step_tracking",
+      "severity": "high",
+      "description": "Funnel tracking records last confirmed completed step accurately on lead without inferring completion from pageviews.",
+      "verificationMethod": "integration_test",
+      "testRef": "tools/master-compliance-check/integration-tests.spec.ts#REQ-07",
+      "status": "PASS",
+      "evidence": "Verificado com sucesso em tools/master-compliance-check/integration-tests.spec.ts#REQ-07."
+    },
+    {
+      "id": "REQ-08",
+      "category": "abandonment_and_remarketing",
+      "severity": "critical",
+      "description": "Abandonment detector and remarketing automation exclude completed, paid, opted-out, suppressed, and no-consent leads.",
+      "verificationMethod": "integration_test",
+      "testRef": "tests/phase10-phase13.test.ts",
+      "status": "PASS",
+      "evidence": "Suíte npm test (46+ testes incluindo Preço R$28,90, X1, Financeiro, Remarketing, RBAC e Security) passou."
+    },
+    {
+      "id": "REQ-09",
+      "category": "whatsapp_unified_health",
+      "severity": "high",
+      "description": "Official Meta Cloud API is the single centralized WhatsApp architecture shared cleanly with Admin health view and CRM inbox, with human takeover.",
+      "verificationMethod": "integration_test",
+      "testRef": "tools/master-compliance-check/integration-tests.spec.ts#REQ-09",
+      "status": "PASS",
+      "evidence": "Verificado com sucesso em tools/master-compliance-check/integration-tests.spec.ts#REQ-09."
+    },
+    {
+      "id": "REQ-10",
+      "category": "pixel_payload_sanitization",
+      "severity": "critical",
+      "description": "Meta Pixel and Google Ads events require consent, deduplicate via eventID, and strip clinical/CPF data.",
+      "verificationMethod": "unit_test",
+      "testRef": "tools/master-compliance-check/integration-tests.spec.ts#REQ-10",
+      "status": "PASS",
+      "evidence": "Verificado com sucesso em tools/master-compliance-check/integration-tests.spec.ts#REQ-10."
+    },
+    {
+      "id": "REQ-11",
+      "category": "cpf_validation_api",
+      "severity": "critical",
+      "description": "Server-side CPF validation API verifies format/Mod-11 digits, rejects repeated digits, rate limits abuse, and avoids returning personal records.",
+      "verificationMethod": "endpoint_integration_test",
+      "testRef": "tools/master-compliance-check/integration-tests.spec.ts#REQ-11",
+      "status": "PASS",
+      "evidence": "Verificado com sucesso em tools/master-compliance-check/integration-tests.spec.ts#REQ-11."
+    },
+    {
+      "id": "REQ-12",
+      "category": "rbac_and_csrf_security",
+      "severity": "critical",
+      "description": "CRM API enforces HttpOnly cookie auth, X-CRM-CSRF token validation, and RBAC permission boundaries.",
+      "verificationMethod": "integration_test",
+      "testRef": "tests/phase10-phase13.test.ts",
+      "status": "PASS",
+      "evidence": "Suíte npm test (46+ testes incluindo Preço R$28,90, X1, Financeiro, Remarketing, RBAC e Security) passou."
+    },
+    {
+      "id": "REQ-13",
+      "category": "crm_futuristic_ui_consistency",
+      "severity": "high",
+      "description": "CRM frontend implements dark navy/violet/blue futuristic design system, lean 6-item navigation with 9 pipeline stages, 3-column WhatsApp, and 6 date filters.",
+      "verificationMethod": "ui_audit_and_build",
+      "testRef": "tools/master-compliance-check/integration-tests.spec.ts#REQ-13",
+      "status": "PASS",
+      "evidence": "Verificado com sucesso em tools/master-compliance-check/integration-tests.spec.ts#REQ-13."
+    },
+    {
+      "id": "REQ-15",
+      "category": "pricing_28_90_consistency",
+      "severity": "critical",
+      "description": "1-day plan updated to R$28.90 consistently across checkout formula, templates, KB, and tests.",
+      "verificationMethod": "unit_and_code_consistency_test",
+      "testRef": "tests/x1-financial-pricing.test.ts",
+      "status": "PASS",
+      "evidence": "Suíte npm test (46+ testes incluindo Preço R$28,90, X1, Financeiro, Remarketing, RBAC e Security) passou."
+    },
+    {
+      "id": "REQ-16",
+      "category": "x1_sales_and_financial_consolidation",
+      "severity": "critical",
+      "description": "X1 Sales Management and Centralized Financial Dashboard deduplicate transactions, exclude pending payments from confirmed revenue, and export CSV.",
+      "verificationMethod": "integration_test",
+      "testRef": "tests/x1-financial-pricing.test.ts",
+      "status": "PASS",
+      "evidence": "Suíte npm test (46+ testes incluindo Preço R$28,90, X1, Financeiro, Remarketing, RBAC e Security) passou."
+    },
+    {
+      "id": "REQ-14",
+      "category": "external_live_infra_credentials",
+      "severity": "high",
+      "description": "Live Meta Cloud API live token, external Postgres DB connection, and Vercel production CRM subdomain DNS/env.",
+      "verificationMethod": "environment_credential_probe",
+      "testRef": "check.mjs#checkExternalDependencies",
+      "status": "BLOCKED",
+      "evidence": "WhatsApp ativo via Click-to-Chat Oficial (wa.me); dependências externas pendentes: Backend durável do Meu Atestado (UPSTASH_REDIS_REST_URL+TOKEN / KV_REST_API_URL+TOKEN ou DATABASE_URL)."
+    }
+  ]
+}

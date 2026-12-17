@@ -38,8 +38,10 @@ export type PagamentoRegistro = {
   }>;
   diasAfastamento?: number;
   hospitalId?: string;
+  solicitacaoId?: string;
   solicitacaoHint?: string;
   pixLinkCode?: string;
+  pacote3Creditos?: number;
   analyticsConsent?: boolean;
 };
 

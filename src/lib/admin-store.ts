@@ -34,7 +34,15 @@ export type SolicitacaoInput = {
   };
 };
 
-export type SolicitacaoStatus = "preview" | "pago" | "entregue";
+export type SolicitacaoStatus = "preview" | "pago" | "entregue" | "cancelado";
+
+export type EventoOperacional = {
+  id: string;
+  tipo: string;
+  resumo: string;
+  referenciaId?: string;
+  em: string;
+};
 
 export type SolicitacaoAdmin = {
   id: string;
@@ -423,6 +431,62 @@ export async function removerEventosAnalyticsSession(sessionHash: string) {
   store.acessos = store.acessos.filter((event) => event.sessionHash !== sessionHash);
   for (const lead of linkedLeads) delete lead.analyticsSessionHash;
   await persist(store);
+}
+
+export function mascararCpfAdmin(cpf: string): string {
+  const d = cpf.replace(/\D/g, "");
+  if (d.length !== 11) return "—";
+  return `***.${d.slice(3, 6)}.${d.slice(6, 9)}-**`;
+}
+
+const MAX_EVENTOS_ADMIN = 500;
+const globalEventosStore = globalThis as typeof globalThis & {
+  __meuatestadoEventosAdmin?: EventoOperacional[];
+};
+
+export async function registrarEventoOperacional(dados: Omit<EventoOperacional, "id" | "em">) {
+  const evento: EventoOperacional = {
+    id: randomBytes(8).toString("hex"),
+    em: new Date().toISOString(),
+    tipo: dados.tipo,
+    resumo: dados.resumo,
+    ...(dados.referenciaId ? { referenciaId: dados.referenciaId } : {}),
+  };
+
+  const mem = (globalEventosStore.__meuatestadoEventosAdmin ??= []);
+  const redis = getRedis();
+  if (redis) {
+    try {
+      const atual = (await redis.get<EventoOperacional[]>(REDIS_KEYS.eventosAdmin)) ?? [];
+      const lista = Array.isArray(atual) ? [evento, ...atual] : [evento];
+      if (lista.length > MAX_EVENTOS_ADMIN) lista.length = MAX_EVENTOS_ADMIN;
+      globalEventosStore.__meuatestadoEventosAdmin = lista;
+      await redis.set(REDIS_KEYS.eventosAdmin, lista);
+      return evento;
+    } catch (err) {
+      console.error("[admin-store] falha ao gravar eventos operacionais no Redis", err);
+    }
+  }
+
+  mem.unshift(evento);
+  if (mem.length > MAX_EVENTOS_ADMIN) mem.length = MAX_EVENTOS_ADMIN;
+  return evento;
+}
+
+export async function listarEventosOperacionais(limit = 30): Promise<EventoOperacional[]> {
+  const redis = getRedis();
+  if (redis) {
+    try {
+      const remote = await redis.get<EventoOperacional[]>(REDIS_KEYS.eventosAdmin);
+      if (Array.isArray(remote)) {
+        globalEventosStore.__meuatestadoEventosAdmin = remote;
+        return remote.slice(0, limit);
+      }
+    } catch (err) {
+      console.error("[admin-store] falha ao ler eventos operacionais no Redis", err);
+    }
+  }
+  return (globalEventosStore.__meuatestadoEventosAdmin ?? []).slice(0, limit);
 }
 
 /** Marca como pago a solicitação mais recente (preview) com o CPF informado. */

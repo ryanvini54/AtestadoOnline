@@ -5,10 +5,17 @@ import { buildAtestadoPdfBytes } from "./atestado-pdf.ts";
 import { CID_REGEX, normalizarCid } from "./cid-opcoes.ts";
 import { textoDoencaNoAtestado } from "./cid-categorias.ts";
 import { medicoParaHospital, formatarCrmMedico } from "./medico-atestado.ts";
-import { buscarValidacao, salvarValidacao } from "./validacao-store.ts";
+import {
+  buscarValidacao,
+  salvarValidacao,
+  verificarDocumentoPublico,
+} from "./validacao-store.ts";
+import { getHospitalById } from "./hospitais.ts";
+import { emitirEventoCore } from "./integration-events.ts";
 import { clientMeta } from "./request-meta.ts";
 import { salvarSolicitacao } from "./admin-store.ts";
 import { readEnv } from "./env.ts";
+import { validateCpfFormatAndDigits } from "./cpf-validation.ts";
 
 const clinicaSchema = z.object({
   nome: z.string(),
@@ -36,7 +43,10 @@ const schema = z.object({
   diasAfastamento: z.number().int().min(0).max(365),
   nome: z.string().min(1),
   dataNascimento: z.string().optional().default(""),
-  cpf: z.string().min(1),
+  cpf: z
+    .string()
+    .min(1)
+    .refine((v) => validateCpfFormatAndDigits(v).valid, "CPF inválido"),
   email: z.string().optional().default(""),
   telefone: z.string().optional().default(""),
   rua: z.string().optional().default(""),
@@ -69,7 +79,9 @@ function origemPublica() {
     return (
       readEnv("VITE_APP_URL") ||
       readEnv("APP_URL") ||
-      (process.env.NODE_ENV === "production" ? "https://meuatestado.xyz" : "http://localhost:8081")
+      (process.env.NODE_ENV === "production"
+        ? "https://www.meuatestado.co"
+        : "http://localhost:8081")
     );
   }
 }
@@ -82,10 +94,12 @@ export const gerarPreview = createServerFn({ method: "POST" })
     const cidade = [data.cidadePaciente, uf].filter(Boolean).join(" - ");
     const medico = medicoParaHospital(data.hospitalId);
 
+    const hospital = getHospitalById(data.hospitalId);
     const registro = await salvarValidacao({
       paciente: data.nome.trim(),
       cpf: data.cpf.replace(/\D/g, ""),
       cidade: cidade || "-",
+      hospital: hospital?.name || data.unidadeSelecionada.nome || undefined,
       cid: data.cid,
       doenca: textoDoencaNoAtestado(data.doenca, data.cid),
       dataAtendimento: formatarDataBr(data.dataInicio),
@@ -102,7 +116,7 @@ export const gerarPreview = createServerFn({ method: "POST" })
     const b64 = btoa(bin);
 
     const meta = clientMeta();
-    await salvarSolicitacao({
+    const solicitacao = await salvarSolicitacao({
       paciente: data.nome.trim(),
       cpf: data.cpf.replace(/\D/g, ""),
       telefone: data.telefone.replace(/\D/g, ""),
@@ -120,11 +134,30 @@ export const gerarPreview = createServerFn({ method: "POST" })
       input: data,
     });
 
+    try {
+      await emitirEventoCore({
+        event_type: "form.step_completed",
+        request_ref: solicitacao.id,
+        lead_ref: {
+          name: data.nome.trim(),
+          phone_e164: data.telefone,
+          email: data.email,
+        },
+        metadata: {
+          step: 8,
+          days_requested: data.diasAfastamento || 1,
+        },
+      });
+    } catch (err) {
+      console.error("[gerarPreview] emitirEventoCore falhou", err);
+    }
+
     return {
       success: true as const,
       pdf: `data:application/pdf;base64,${b64}`,
       validacaoUrl,
       token: registro.token,
+      solicitacaoId: solicitacao.id,
     };
   });
 
@@ -134,4 +167,24 @@ export const obterValidacao = createServerFn({ method: "GET" })
     const registro = await buscarValidacao(data.token);
     if (!registro) return { success: false as const, message: "Atestado não encontrado" };
     return { success: true as const, dados: registro };
+  });
+
+export const consultarVerificacaoPublica = createServerFn({ method: "POST" })
+  .validator((d: unknown) =>
+    z
+      .object({
+        token: z.string().optional(),
+        code: z.string().optional(),
+        lookupType: z.enum(["qr", "code"]).optional(),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }) => {
+    const meta = clientMeta();
+    return verificarDocumentoPublico({
+      token: data.token,
+      code: data.code,
+      lookupType: data.lookupType,
+      ip: meta.ip,
+    });
   });

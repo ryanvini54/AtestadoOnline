@@ -37,6 +37,8 @@ export type FunnelPersisted = {
   selecionada: Clinica | null;
   clinicas: Clinica[];
   currentStep?: number;
+  solicitacaoId?: string | null;
+  pixOrderId?: string | null;
 };
 
 function canUseStorage() {
@@ -73,6 +75,8 @@ export function loadFunnelState(): FunnelPersisted | null {
       selecionada: parsed.selecionada ?? null,
       clinicas: parsed.clinicas ?? [],
       currentStep: parsed.currentStep,
+      solicitacaoId: parsed.solicitacaoId ?? null,
+      pixOrderId: parsed.pixOrderId ?? null,
     };
   } catch {
     return null;

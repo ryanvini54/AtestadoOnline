@@ -11,15 +11,22 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as MfcgzQhVNZkBWLLRouteImport } from './routes/MfcgzQhVNZkBWLL'
+import { Route as CrmRouteImport } from './routes/crm'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
+import { Route as ApiHealthRouteImport } from './routes/api.health'
 import { Route as CSlugRouteImport } from './routes/c.$slug'
 import { Route as PagarCodeRouteImport } from './routes/pagar.$code'
 import { Route as SolicitarAtestadoIndexRouteImport } from './routes/solicitar-atestado.index'
 import { Route as SolicitarAtestadoStepRouteImport } from './routes/solicitar-atestado.$step'
+import { Route as ValidarIndexRouteImport } from './routes/validar.index'
 import { Route as ValidarTokenRouteImport } from './routes/validar.$token'
 import { Route as MfcgzQhVNZkBWLLPdfIdRouteImport } from './routes/MfcgzQhVNZkBWLL.pdf.$id'
 import { Route as ApiWebhooksPagamentoRouteImport } from './routes/api.webhooks.pagamento'
 import { Route as ApiWebhooksSigilopayRouteImport } from './routes/api.webhooks.sigilopay'
+import { Route as ApiV1CpfValidateRouteImport } from './routes/api.v1.cpf.validate'
+import { Route as ApiV1CrmSplatRouteImport } from './routes/api.v1.crm.$'
+import { Route as ApiV1VerificationsTokenRouteImport } from './routes/api.v1.verifications.$token'
+import { Route as ApiV1InternalRequestsIdSummaryRouteImport } from './routes/api.v1.internal.requests.$id.summary'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -31,9 +38,19 @@ const MfcgzQhVNZkBWLLRoute = MfcgzQhVNZkBWLLRouteImport.update({
   path: '/MfcgzQhVNZkBWLL',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CrmRoute = CrmRouteImport.update({
+  id: '/crm',
+  path: '/crm',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
   id: '/sitemap.xml',
   path: '/sitemap.xml',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiHealthRoute = ApiHealthRouteImport.update({
+  id: '/api/health',
+  path: '/api/health',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CSlugRoute = CSlugRouteImport.update({
@@ -56,6 +73,11 @@ const SolicitarAtestadoStepRoute = SolicitarAtestadoStepRouteImport.update({
   path: '/solicitar-atestado/$step',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ValidarIndexRoute = ValidarIndexRouteImport.update({
+  id: '/validar/',
+  path: '/validar/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ValidarTokenRoute = ValidarTokenRouteImport.update({
   id: '/validar/$token',
   path: '/validar/$token',
@@ -76,100 +98,170 @@ const ApiWebhooksSigilopayRoute = ApiWebhooksSigilopayRouteImport.update({
   path: '/api/webhooks/sigilopay',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiV1CpfValidateRoute = ApiV1CpfValidateRouteImport.update({
+  id: '/api/v1/cpf/validate',
+  path: '/api/v1/cpf/validate',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiV1CrmSplatRoute = ApiV1CrmSplatRouteImport.update({
+  id: '/api/v1/crm/$',
+  path: '/api/v1/crm/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiV1VerificationsTokenRoute = ApiV1VerificationsTokenRouteImport.update({
+  id: '/api/v1/verifications/$token',
+  path: '/api/v1/verifications/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiV1InternalRequestsIdSummaryRoute =
+  ApiV1InternalRequestsIdSummaryRouteImport.update({
+    id: '/api/v1/internal/requests/$id/summary',
+    path: '/api/v1/internal/requests/$id/summary',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/MfcgzQhVNZkBWLL': typeof MfcgzQhVNZkBWLLRouteWithChildren
+  '/crm': typeof CrmRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/api/health': typeof ApiHealthRoute
   '/c/$slug': typeof CSlugRoute
   '/pagar/$code': typeof PagarCodeRoute
   '/solicitar-atestado/$step': typeof SolicitarAtestadoStepRoute
   '/validar/$token': typeof ValidarTokenRoute
   '/solicitar-atestado/': typeof SolicitarAtestadoIndexRoute
+  '/validar/': typeof ValidarIndexRoute
   '/MfcgzQhVNZkBWLL/pdf/$id': typeof MfcgzQhVNZkBWLLPdfIdRoute
   '/api/webhooks/pagamento': typeof ApiWebhooksPagamentoRoute
   '/api/webhooks/sigilopay': typeof ApiWebhooksSigilopayRoute
+  '/api/v1/cpf/validate': typeof ApiV1CpfValidateRoute
+  '/api/v1/crm/$': typeof ApiV1CrmSplatRoute
+  '/api/v1/verifications/$token': typeof ApiV1VerificationsTokenRoute
+  '/api/v1/internal/requests/$id/summary': typeof ApiV1InternalRequestsIdSummaryRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/MfcgzQhVNZkBWLL': typeof MfcgzQhVNZkBWLLRouteWithChildren
+  '/crm': typeof CrmRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/api/health': typeof ApiHealthRoute
   '/c/$slug': typeof CSlugRoute
   '/pagar/$code': typeof PagarCodeRoute
   '/solicitar-atestado/$step': typeof SolicitarAtestadoStepRoute
   '/validar/$token': typeof ValidarTokenRoute
   '/solicitar-atestado': typeof SolicitarAtestadoIndexRoute
+  '/validar': typeof ValidarIndexRoute
   '/MfcgzQhVNZkBWLL/pdf/$id': typeof MfcgzQhVNZkBWLLPdfIdRoute
   '/api/webhooks/pagamento': typeof ApiWebhooksPagamentoRoute
   '/api/webhooks/sigilopay': typeof ApiWebhooksSigilopayRoute
+  '/api/v1/cpf/validate': typeof ApiV1CpfValidateRoute
+  '/api/v1/crm/$': typeof ApiV1CrmSplatRoute
+  '/api/v1/verifications/$token': typeof ApiV1VerificationsTokenRoute
+  '/api/v1/internal/requests/$id/summary': typeof ApiV1InternalRequestsIdSummaryRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/MfcgzQhVNZkBWLL': typeof MfcgzQhVNZkBWLLRouteWithChildren
+  '/crm': typeof CrmRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/api/health': typeof ApiHealthRoute
   '/c/$slug': typeof CSlugRoute
   '/pagar/$code': typeof PagarCodeRoute
   '/solicitar-atestado/$step': typeof SolicitarAtestadoStepRoute
   '/validar/$token': typeof ValidarTokenRoute
   '/solicitar-atestado/': typeof SolicitarAtestadoIndexRoute
+  '/validar/': typeof ValidarIndexRoute
   '/MfcgzQhVNZkBWLL/pdf/$id': typeof MfcgzQhVNZkBWLLPdfIdRoute
   '/api/webhooks/pagamento': typeof ApiWebhooksPagamentoRoute
   '/api/webhooks/sigilopay': typeof ApiWebhooksSigilopayRoute
+  '/api/v1/cpf/validate': typeof ApiV1CpfValidateRoute
+  '/api/v1/crm/$': typeof ApiV1CrmSplatRoute
+  '/api/v1/verifications/$token': typeof ApiV1VerificationsTokenRoute
+  '/api/v1/internal/requests/$id/summary': typeof ApiV1InternalRequestsIdSummaryRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
     | '/MfcgzQhVNZkBWLL'
+    | '/crm'
     | '/sitemap.xml'
+    | '/api/health'
     | '/c/$slug'
     | '/pagar/$code'
     | '/solicitar-atestado/$step'
     | '/validar/$token'
     | '/solicitar-atestado/'
+    | '/validar/'
     | '/MfcgzQhVNZkBWLL/pdf/$id'
     | '/api/webhooks/pagamento'
     | '/api/webhooks/sigilopay'
+    | '/api/v1/cpf/validate'
+    | '/api/v1/crm/$'
+    | '/api/v1/verifications/$token'
+    | '/api/v1/internal/requests/$id/summary'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/MfcgzQhVNZkBWLL'
+    | '/crm'
     | '/sitemap.xml'
+    | '/api/health'
     | '/c/$slug'
     | '/pagar/$code'
     | '/solicitar-atestado/$step'
     | '/validar/$token'
     | '/solicitar-atestado'
+    | '/validar'
     | '/MfcgzQhVNZkBWLL/pdf/$id'
     | '/api/webhooks/pagamento'
     | '/api/webhooks/sigilopay'
+    | '/api/v1/cpf/validate'
+    | '/api/v1/crm/$'
+    | '/api/v1/verifications/$token'
+    | '/api/v1/internal/requests/$id/summary'
   id:
     | '__root__'
     | '/'
     | '/MfcgzQhVNZkBWLL'
+    | '/crm'
     | '/sitemap.xml'
+    | '/api/health'
     | '/c/$slug'
     | '/pagar/$code'
     | '/solicitar-atestado/$step'
     | '/validar/$token'
     | '/solicitar-atestado/'
+    | '/validar/'
     | '/MfcgzQhVNZkBWLL/pdf/$id'
     | '/api/webhooks/pagamento'
     | '/api/webhooks/sigilopay'
+    | '/api/v1/cpf/validate'
+    | '/api/v1/crm/$'
+    | '/api/v1/verifications/$token'
+    | '/api/v1/internal/requests/$id/summary'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   MfcgzQhVNZkBWLLRoute: typeof MfcgzQhVNZkBWLLRouteWithChildren
+  CrmRoute: typeof CrmRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
+  ApiHealthRoute: typeof ApiHealthRoute
   CSlugRoute: typeof CSlugRoute
   PagarCodeRoute: typeof PagarCodeRoute
   SolicitarAtestadoStepRoute: typeof SolicitarAtestadoStepRoute
   ValidarTokenRoute: typeof ValidarTokenRoute
   SolicitarAtestadoIndexRoute: typeof SolicitarAtestadoIndexRoute
+  ValidarIndexRoute: typeof ValidarIndexRoute
   ApiWebhooksPagamentoRoute: typeof ApiWebhooksPagamentoRoute
   ApiWebhooksSigilopayRoute: typeof ApiWebhooksSigilopayRoute
+  ApiV1CpfValidateRoute: typeof ApiV1CpfValidateRoute
+  ApiV1CrmSplatRoute: typeof ApiV1CrmSplatRoute
+  ApiV1VerificationsTokenRoute: typeof ApiV1VerificationsTokenRoute
+  ApiV1InternalRequestsIdSummaryRoute: typeof ApiV1InternalRequestsIdSummaryRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -188,11 +280,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MfcgzQhVNZkBWLLRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/crm': {
+      id: '/crm'
+      path: '/crm'
+      fullPath: '/crm'
+      preLoaderRoute: typeof CrmRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/sitemap.xml': {
       id: '/sitemap.xml'
       path: '/sitemap.xml'
       fullPath: '/sitemap.xml'
       preLoaderRoute: typeof SitemapDotxmlRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/health': {
+      id: '/api/health'
+      path: '/api/health'
+      fullPath: '/api/health'
+      preLoaderRoute: typeof ApiHealthRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/c/$slug': {
@@ -223,6 +329,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SolicitarAtestadoStepRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/validar/': {
+      id: '/validar/'
+      path: '/validar'
+      fullPath: '/validar/'
+      preLoaderRoute: typeof ValidarIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/validar/$token': {
       id: '/validar/$token'
       path: '/validar/$token'
@@ -251,6 +364,34 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiWebhooksSigilopayRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/v1/cpf/validate': {
+      id: '/api/v1/cpf/validate'
+      path: '/api/v1/cpf/validate'
+      fullPath: '/api/v1/cpf/validate'
+      preLoaderRoute: typeof ApiV1CpfValidateRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/crm/$': {
+      id: '/api/v1/crm/$'
+      path: '/api/v1/crm/$'
+      fullPath: '/api/v1/crm/$'
+      preLoaderRoute: typeof ApiV1CrmSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/verifications/$token': {
+      id: '/api/v1/verifications/$token'
+      path: '/api/v1/verifications/$token'
+      fullPath: '/api/v1/verifications/$token'
+      preLoaderRoute: typeof ApiV1VerificationsTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/internal/requests/$id/summary': {
+      id: '/api/v1/internal/requests/$id/summary'
+      path: '/api/v1/internal/requests/$id/summary'
+      fullPath: '/api/v1/internal/requests/$id/summary'
+      preLoaderRoute: typeof ApiV1InternalRequestsIdSummaryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -269,14 +410,21 @@ const MfcgzQhVNZkBWLLRouteWithChildren = MfcgzQhVNZkBWLLRoute._addFileChildren(
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   MfcgzQhVNZkBWLLRoute: MfcgzQhVNZkBWLLRouteWithChildren,
+  CrmRoute: CrmRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
+  ApiHealthRoute: ApiHealthRoute,
   CSlugRoute: CSlugRoute,
   PagarCodeRoute: PagarCodeRoute,
   SolicitarAtestadoStepRoute: SolicitarAtestadoStepRoute,
   ValidarTokenRoute: ValidarTokenRoute,
   SolicitarAtestadoIndexRoute: SolicitarAtestadoIndexRoute,
+  ValidarIndexRoute: ValidarIndexRoute,
   ApiWebhooksPagamentoRoute: ApiWebhooksPagamentoRoute,
   ApiWebhooksSigilopayRoute: ApiWebhooksSigilopayRoute,
+  ApiV1CpfValidateRoute: ApiV1CpfValidateRoute,
+  ApiV1CrmSplatRoute: ApiV1CrmSplatRoute,
+  ApiV1VerificationsTokenRoute: ApiV1VerificationsTokenRoute,
+  ApiV1InternalRequestsIdSummaryRoute: ApiV1InternalRequestsIdSummaryRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

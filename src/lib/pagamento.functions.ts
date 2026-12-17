@@ -19,9 +19,17 @@ import {
   precoPorDias,
 } from "./precos-atestado.ts";
 import type { TrackingUtms } from "./utm.ts";
-import { atualizarSolicitacao, listarSolicitacoes, marcarPagoPorCpf } from "./admin-store.ts";
+import {
+  atualizarSolicitacao,
+  buscarSolicitacao,
+  listarSolicitacoes,
+  marcarPagoPorCpf,
+} from "./admin-store.ts";
 import { buildAtestadoPdfBytes } from "./atestado-pdf.ts";
+import { emitirEventoCore } from "./integration-events.ts";
 import { isVerifiedPaidTransaction } from "./payment-webhook-security.ts";
+import { validateCpfFormatAndDigits } from "./cpf-validation.ts";
+import { reconcileVerifiedPaymentToX1Sale } from "./x1-sales-store.ts";
 
 const trackingSchema = z.object({
   src: z.string().nullable().optional(),
@@ -124,6 +132,45 @@ async function confirmarPagamentoViaProvedor(
     if (!updated) return null;
 
     try {
+      if (updated.solicitacaoId) {
+        await atualizarSolicitacao(updated.solicitacaoId, { status: "pago" });
+      } else {
+        const doc = updated.customer.document.replace(/\D/g, "");
+        if (doc.length === 11) await marcarPagoPorCpf(doc);
+      }
+      await reconcileVerifiedPaymentToX1Sale({
+        orderId: updated.orderId,
+        transactionId: updated.transactionId,
+        amountCents: updated.amountCents,
+        feeCents: Math.round((fee || 0) * 100),
+        paidAt,
+        customerPhone: updated.customer.phone,
+        customerEmail: updated.customer.email,
+      });
+    } catch (error) {
+      console.error("[confirmarPagamento] atualizar solicitação falhou", error);
+    }
+
+    try {
+      await emitirEventoCore({
+        event_type: "payment.confirmed",
+        request_ref: updated.solicitacaoId ?? null,
+        lead_ref: {
+          name: updated.customer.name,
+          phone_e164: updated.customer.phone,
+          email: updated.customer.email,
+        },
+        metadata: {
+          order_id: updated.orderId,
+          amount_cents: updated.amountCents,
+          paid_at: paidAt,
+        },
+      });
+    } catch (error) {
+      console.error("[confirmarPagamento] emitirEventoCore falhou", error);
+    }
+
+    try {
       await enviarPedidoUtmify(
         {
           orderId: updated.orderId,
@@ -166,12 +213,16 @@ export const criarPagamentoPix = createServerFn({ method: "POST" })
         nome: z.string().min(2),
         email: z.string().email(),
         telefone: z.string().min(8),
-        cpf: z.string().min(11),
+        cpf: z
+          .string()
+          .min(11)
+          .refine((v) => validateCpfFormatAndDigits(v).valid, "CPF inválido"),
         diasAfastamento: z.number().int().min(1).max(365),
         orderBumpQr: z.boolean(),
         orderBumpPacote3: z.boolean(),
         analyticsConsent: z.boolean().default(false),
         hospitalId: z.string().optional(),
+        solicitacaoId: z.string().optional(),
         tracking: trackingSchema.optional(),
         ip: z.string().optional(),
       })
@@ -207,6 +258,7 @@ export const criarPagamentoPix = createServerFn({ method: "POST" })
           src: tracking.src,
           sck: tracking.sck,
           dias: data.diasAfastamento,
+          solicitacao_id: data.solicitacaoId,
         },
       });
 
@@ -240,9 +292,30 @@ export const criarPagamentoPix = createServerFn({ method: "POST" })
         analyticsConsent: data.analyticsConsent,
         diasAfastamento: data.diasAfastamento,
         hospitalId: data.hospitalId,
+        solicitacaoId: data.solicitacaoId,
+        pacote3Creditos: data.orderBumpPacote3 ? 3 : 0,
       };
 
       await salvarPagamento(reg);
+
+      try {
+        await emitirEventoCore({
+          event_type: "payment.pending",
+          request_ref: reg.solicitacaoId ?? null,
+          lead_ref: {
+            name: reg.customer.name,
+            phone_e164: reg.customer.phone,
+            email: reg.customer.email,
+          },
+          metadata: {
+            order_id: orderId,
+            amount_cents: amountCents,
+            days_requested: data.diasAfastamento,
+          },
+        });
+      } catch (err) {
+        console.error("[criarPagamentoPix] emitirEventoCore falhou", err);
+      }
 
       // Utmify: Pix gerado
       await enviarPedidoUtmify(
@@ -343,7 +416,10 @@ export const baixarPdfAposPagamento = createServerFn({ method: "POST" })
     z
       .object({
         orderId: z.string().min(1),
-        cpf: z.string().min(11),
+        cpf: z
+          .string()
+          .min(11)
+          .refine((v) => validateCpfFormatAndDigits(v).valid, "CPF inválido"),
       })
       .parse(d),
   )
@@ -371,13 +447,26 @@ export const baixarPdfAposPagamento = createServerFn({ method: "POST" })
         return { success: false as const, message: "CPF não confere com o pagamento." };
       }
 
-      await marcarPagoPorCpf(cpf);
+      const registroPorId = reg.solicitacaoId ? await buscarSolicitacao(reg.solicitacaoId) : null;
+      const registroPorIdValido =
+        registroPorId && registroPorId.cpf.replace(/\D/g, "") === cpf ? registroPorId : null;
 
-      const all = await listarSolicitacoes();
-      const candidatas = all
-        .filter((s) => s.cpf.replace(/\D/g, "") === cpf)
-        .sort((a, b) => (a.criadoEm < b.criadoEm ? 1 : -1));
-      const registro = candidatas.find((s) => s.input?.cid && s.tokenValidacao) || candidatas[0];
+      if (registroPorIdValido) {
+        if (registroPorIdValido.status !== "entregue" && registroPorIdValido.status !== "pago") {
+          await atualizarSolicitacao(registroPorIdValido.id, { status: "pago" });
+        }
+      } else {
+        await marcarPagoPorCpf(cpf);
+      }
+
+      let registro = registroPorIdValido;
+      if (!registro) {
+        const all = await listarSolicitacoes();
+        const candidatas = all
+          .filter((s) => s.cpf.replace(/\D/g, "") === cpf)
+          .sort((a, b) => (a.criadoEm < b.criadoEm ? 1 : -1));
+        registro = candidatas.find((s) => s.input?.cid && s.tokenValidacao) || candidatas[0] || null;
+      }
 
       if (!registro?.input?.cid || !registro.tokenValidacao) {
         return {
@@ -398,6 +487,24 @@ export const baixarPdfAposPagamento = createServerFn({ method: "POST" })
         entregueEm: new Date().toISOString(),
         pdfFinalGeradoEm: new Date().toISOString(),
       });
+
+      try {
+        await emitirEventoCore({
+          event_type: "request.completed",
+          request_ref: registro.id,
+          lead_ref: {
+            name: registro.paciente,
+            phone_e164: registro.telefone,
+            email: registro.email,
+          },
+          metadata: {
+            order_id: reg.orderId,
+            days_requested: registro.diasAfastamento,
+          },
+        });
+      } catch (err) {
+        console.error("[baixarPdfAposPagamento] emitirEventoCore falhou", err);
+      }
 
       const filename = `atestado-${registro.paciente
         .normalize("NFD")

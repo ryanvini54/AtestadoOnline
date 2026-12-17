@@ -67,4 +67,12 @@ export const REDIS_KEYS = {
   pagamentos: "meuatestado:pagamentos-v1",
   checkoutLinks: "meuatestado:checkout-links-v1",
   pixLinks: "meuatestado:pix-links-v1",
+  cidCatalog: "meuatestado:cid-catalog-v1",
+  eventosAdmin: "meuatestado:eventos-admin-v1",
+  validacoesV2: "meuatestado:validacoes-v2",
+  validacaoAudit: "meuatestado:validacao-audit-v1",
+  salesTemplates: "meuatestado:sales-templates-v1",
+  outboxEvents: "meuatestado:outbox-events-v1",
+  x1Sales: "meuatestado:x1-sales-v1",
+  financialAudit: "meuatestado:financial-audit-v1",
 } as const;

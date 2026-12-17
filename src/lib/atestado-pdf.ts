@@ -39,6 +39,8 @@ export type AtestadoPdfInput = {
   hospitalId?: string;
   /** URL absoluta do QR de validação */
   validacaoUrl?: string;
+  /** true = oculta o QR Code de validação e limpa a área do template */
+  omitirQrCode?: boolean;
   /** true = marca d'água PRÉVIA (padrão). false = PDF final entregável */
   marcaDagua?: boolean;
   unidadeSelecionada: {
@@ -161,8 +163,8 @@ function b64ToBytes(b64: string) {
 }
 
 function desenharMarcaDaguaPrevia(page: PDFPage, font: PDFFont) {
-  const texto = "PRÉVIA";
-  const tamanho = 148;
+  const texto = "PRÉVIA · NÃO VÁLIDO";
+  const tamanho = 62;
   const larguraTexto = font.widthOfTextAtSize(texto, tamanho);
   const { width, height } = page.getSize();
   const cor = rgb(0.52, 0.52, 0.52);
@@ -203,19 +205,20 @@ async function aplicarMetadadosSite(pdf: PDFDocument) {
   const agora = new Date();
   pdf.setTitle("Atestado Médico Digital");
   pdf.setAuthor("Meu Atestado");
-  pdf.setSubject("Documento emitido via meuatestado.xyz");
-  pdf.setKeywords(["atestado médico", "Meu Atestado", "meuatestado.xyz"]);
+  pdf.setSubject("Documento emitido via meuatestado.co");
+  pdf.setKeywords(["atestado médico", "Meu Atestado", "meuatestado.co"]);
   pdf.setCreator("Meu Atestado");
-  pdf.setProducer("Meu Atestado — https://meuatestado.xyz");
+  pdf.setProducer("Meu Atestado — https://www.meuatestado.co");
   pdf.setCreationDate(agora);
   pdf.setModificationDate(agora);
 }
 
 function appOrigin() {
-  return (readEnv("VITE_APP_URL") || readEnv("APP_URL") || "https://meuatestado.xyz").replace(
-    /\/$/,
-    "",
-  );
+  return (
+    readEnv("VITE_APP_URL") ||
+    readEnv("APP_URL") ||
+    "https://www.meuatestado.co"
+  ).replace(/\/$/, "");
 }
 
 async function carregarLogoHospital(hospital: Hospital): Promise<Uint8Array> {
@@ -507,7 +510,7 @@ async function buildUnimedPdf(data: AtestadoPdfInput): Promise<Uint8Array> {
     LAYOUT_UNIMED.medico.maxW,
   );
 
-  if (data.validacaoUrl) {
+  if (data.validacaoUrl && !data.omitirQrCode) {
     await desenharQr(
       pdf,
       page,
@@ -517,6 +520,15 @@ async function buildUnimedPdf(data: AtestadoPdfInput): Promise<Uint8Array> {
       LAYOUT_UNIMED.qr.size,
       rgb(0xf3 / 255, 0xf3 / 255, 0xf3 / 255),
     );
+  } else if (data.omitirQrCode) {
+    page.drawRectangle({
+      x: LAYOUT_UNIMED.qr.x - 5,
+      y: LAYOUT_UNIMED.qr.y - 5,
+      width: LAYOUT_UNIMED.qr.size + 10,
+      height: LAYOUT_UNIMED.qr.size + 10,
+      color: rgb(0xf3 / 255, 0xf3 / 255, 0xf3 / 255),
+      borderWidth: 0,
+    });
   }
 
   if (data.marcaDagua !== false) {
@@ -709,8 +721,17 @@ async function buildOutrosPdf(
     drawCentered(`CRM ${formatarCrmMedico(medicoInfo, uf || "SP")}`, crmY, 9, false, 420);
   }
 
-  if (data.validacaoUrl) {
+  if (data.validacaoUrl && !data.omitirQrCode) {
     await desenharQr(pdf, page, data.validacaoUrl, L.qr.x, L.qr.y, L.qr.size);
+  } else if (data.omitirQrCode) {
+    page.drawRectangle({
+      x: L.qr.x - 5,
+      y: L.qr.y - 5,
+      width: L.qr.size + 10,
+      height: L.qr.size + 10,
+      color: fundoPersonalizado ? rgb(0.97, 0.99, 0.98) : rgb(1, 1, 1),
+      borderWidth: 0,
+    });
   }
 
   if (data.marcaDagua !== false) {

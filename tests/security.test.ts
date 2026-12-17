@@ -260,9 +260,11 @@ test("analytics retention requires a pseudonymous session and expires after 60 d
 });
 
 test("custom duration prices use the existing server-side pricing formula", () => {
-  assert.equal(precoPorDias(1), 19.9);
-  assert.equal(precoPorDias(6), 66.9);
-  assert.equal(precoPorDias(8), 84.9);
+  assert.equal(precoPorDias(1), 28.9);
+  assert.equal(precoPorDias(2), 38.9);
+  assert.equal(precoPorDias(3), 48.9);
+  assert.equal(precoPorDias(6), 75.9);
+  assert.equal(precoPorDias(8), 93.9);
 });
 
 test("the highlighted fixed plan has the lowest price per day", () => {

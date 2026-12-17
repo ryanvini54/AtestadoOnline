@@ -3,7 +3,8 @@ import type {} from "@tanstack/react-start";
 import { readEnv } from "@/lib/env";
 import { marcarLinkPagamentoPago } from "@/lib/link-pagamento-store";
 import { buscarTransacao } from "@/lib/payment-gateway";
-import { marcarPagoPorCpf } from "@/lib/admin-store";
+import { atualizarSolicitacao, marcarPagoPorCpf } from "@/lib/admin-store";
+import { emitirEventoCore } from "@/lib/integration-events";
 import {
   acquirePagamentoConfirmationLock,
   atualizarPagamento,
@@ -18,6 +19,7 @@ import {
   verifyPaymentWebhookSignature,
   webhookSecretConfigured,
 } from "@/lib/payment-webhook-security";
+import { reconcileVerifiedPaymentToX1Sale } from "@/lib/x1-sales-store";
 
 const MAX_BODY_BYTES = 1_000_000;
 
@@ -175,12 +177,42 @@ export const Route = createFileRoute("/api/webhooks/pagamento")({
             }
 
             const document = updated.customer.document.replace(/\D/g, "");
-            if (document.length === 11) {
-              try {
+            try {
+              if (updated.solicitacaoId) {
+                await atualizarSolicitacao(updated.solicitacaoId, { status: "pago" });
+              } else if (document.length === 11) {
                 await marcarPagoPorCpf(document);
-              } catch (error) {
-                console.error("[webhook/pagamento] marcar admin falhou", error);
               }
+              await reconcileVerifiedPaymentToX1Sale({
+                orderId: updated.orderId,
+                transactionId: updated.transactionId,
+                amountCents: updated.amountCents,
+                feeCents: Math.round((fee || 0) * 100),
+                paidAt,
+                customerPhone: updated.customer.phone,
+                customerEmail: updated.customer.email,
+              });
+            } catch (error) {
+              console.error("[webhook/pagamento] marcar admin falhou", error);
+            }
+
+            try {
+              await emitirEventoCore({
+                event_type: "payment.confirmed",
+                request_ref: updated.solicitacaoId ?? null,
+                lead_ref: {
+                  name: updated.customer.name,
+                  phone_e164: updated.customer.phone,
+                  email: updated.customer.email,
+                },
+                metadata: {
+                  order_id: updated.orderId,
+                  amount_cents: updated.amountCents,
+                  paid_at: paidAt,
+                },
+              });
+            } catch (error) {
+              console.error("[webhook/pagamento] emitirEventoCore falhou", error);
             }
 
             return jsonResponse({ ok: true }, 200);

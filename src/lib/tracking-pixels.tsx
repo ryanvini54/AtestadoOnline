@@ -8,32 +8,60 @@ import {
   useAnalyticsConsent,
 } from "./analytics-consent";
 import { adminRemoverSessaoAnalytics } from "./admin.functions";
+import { GOOGLE_ADS_ID, META_PIXEL_ID } from "./tracking-events";
 import { capturarUtmsDaUrl } from "./utm";
 
-declare global {
-  interface Window {
-    fbq?: (...args: unknown[]) => void;
-    _fbq?: unknown;
-    dataLayer?: unknown[];
-    gtag?: (...args: unknown[]) => void;
+export {
+  META_PIXEL_ID,
+  trackCheckoutEvent,
+  trackFunnelEvent,
+  trackGoogleEvent,
+  trackGoogleLeadConversion,
+  trackMetaEvent,
+} from "./tracking-events";
+
+type FbqQueueFn = ((...args: unknown[]) => void) & {
+  callMethod?: (...args: unknown[]) => void;
+  queue?: unknown[];
+  push?: unknown;
+  loaded?: boolean;
+  version?: string;
+};
+
+function carregarMetaPixel() {
+  if (typeof window === "undefined") return;
+  if (window.fbq && document.getElementById("meta-pixel-js")) {
+    window.fbq("track", "PageView");
+    return;
   }
+
+  const f = window as unknown as { fbq?: FbqQueueFn; _fbq?: unknown };
+
+  if (!f.fbq) {
+    const queue: unknown[] = [];
+    const n: FbqQueueFn = Object.assign(
+      (...args: unknown[]) => {
+        if (n.callMethod) n.callMethod(...args);
+        else queue.push(args);
+      },
+      { queue, loaded: true, version: "2.0" },
+    );
+    n.push = n;
+    f.fbq = n;
+    if (!f._fbq) f._fbq = n;
+  }
+
+  if (!document.getElementById("meta-pixel-js")) {
+    const el = document.createElement("script");
+    el.id = "meta-pixel-js";
+    el.async = true;
+    el.src = "https://connect.facebook.net/en_US/fbevents.js";
+    document.head.appendChild(el);
+  }
+
+  window.fbq?.("init", META_PIXEL_ID);
+  window.fbq?.("track", "PageView");
 }
-
-export const META_PIXEL_ID = "1210583617963577";
-
-export const META_PIXEL_INIT_SCRIPT = `!function(f,b,e,v,n,t,s)
-{if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-n.callMethod.apply(n,arguments):n.queue.push(arguments)};
-if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
-n.queue=[];t=b.createElement(e);t.async=!0;
-t.src=v;s=b.getElementsByTagName(e)[0];
-s.parentNode.insertBefore(t,s)}(window, document,'script',
-'https://connect.facebook.net/en_US/fbevents.js');
-fbq('init', '${META_PIXEL_ID}');
-fbq('track', 'PageView');`;
-const GOOGLE_ADS_ID = "AW-18353960781";
-/** Conversão Google Ads — "Enviar formulário de lead" */
-const GOOGLE_ADS_LEAD_SEND_TO = "AW-18353960781/EMu9CIfmw9ccEM3u7K9E";
 
 function carregarGtag() {
   if (typeof window === "undefined") return;
@@ -85,16 +113,19 @@ export function TrackingPixels() {
     }
     if (lastTrackedPathnameRef.current === pathname) return;
     lastTrackedPathnameRef.current = pathname;
-    if (shouldTrackAnalyticsPath(pathname)) {
+    if (consent === "granted" && shouldTrackAnalyticsPath(pathname)) {
       window.fbq?.("track", "PageView");
     }
-  }, [pathname]);
+  }, [consent, pathname]);
 
   useEffect(() => {
     if (consent !== "granted" || !shouldTrackAnalyticsPath(pathname)) return;
     capturarUtmsDaUrl();
 
     if (typeof window === "undefined") return;
+
+    // Meta Pixel (somente após consentimento explícito)
+    carregarMetaPixel();
 
     // Google Ads (gtag)
     carregarGtag();
@@ -115,9 +146,11 @@ export function TrackingPixels() {
 
     return () => {
       if (hasAnalyticsConsent() && shouldTrackAnalyticsPath(window.location.pathname)) return;
-      for (const id of ["gtag-js", "utmify-utms", "utmify-pixel"]) {
+      for (const id of ["meta-pixel-js", "gtag-js", "utmify-utms", "utmify-pixel"]) {
         document.getElementById(id)?.remove();
       }
+      window.fbq = undefined;
+      window._fbq = undefined;
       window.gtag = undefined;
       window.dataLayer = undefined;
     };
@@ -199,101 +232,4 @@ export function AnalyticsConsentPrompt() {
       Preferências de privacidade
     </button>
   );
-}
-
-export function trackMetaEvent(
-  event: "InitiateCheckout" | "Purchase" | "AddPaymentInfo",
-  params?: Record<string, unknown>,
-) {
-  try {
-    if (typeof window === "undefined" || !window.fbq) return;
-    if (params) window.fbq("track", event, params);
-    else window.fbq("track", event);
-  } catch {
-    /* silencioso */
-  }
-}
-
-/** Eventos Google Ads (gtag) — espelha Meta para Remarketing / conversões. */
-export function trackGoogleEvent(
-  event: "begin_checkout" | "purchase" | "add_payment_info",
-  params?: { value?: number; currency?: string; transaction_id?: string },
-) {
-  try {
-    if (!hasAnalyticsConsent() || typeof window === "undefined" || !window.gtag) return;
-    const payload: Record<string, unknown> = {
-      send_to: GOOGLE_ADS_ID,
-      currency: params?.currency || "BRL",
-    };
-    if (typeof params?.value === "number") payload.value = params.value;
-    if (params?.transaction_id) payload.transaction_id = params.transaction_id;
-
-    window.gtag("event", event, payload);
-
-    // Conversão Google Ads (conta AW) no pagamento
-    if (event === "purchase") {
-      window.gtag("event", "conversion", {
-        send_to: GOOGLE_ADS_ID,
-        value: params?.value,
-        currency: params?.currency || "BRL",
-        transaction_id: params?.transaction_id,
-      });
-    }
-  } catch {
-    /* silencioso */
-  }
-}
-
-/** Conversão Google Ads: envio do formulário de lead. */
-export function trackGoogleLeadConversion() {
-  try {
-    if (!hasAnalyticsConsent() || typeof window === "undefined" || !window.gtag) return;
-    window.gtag("event", "conversion", {
-      send_to: GOOGLE_ADS_LEAD_SEND_TO,
-      value: 1.0,
-      currency: "BRL",
-    });
-  } catch {
-    /* silencioso */
-  }
-}
-
-export function trackFunnelEvent(
-  event:
-    | "funnel_started"
-    | "funnel_step_completed"
-    | "checkout_started"
-    | "payment_confirmed"
-    | "funnel_abandoned",
-  step?: number,
-) {
-  try {
-    if (typeof window === "undefined") return;
-    const params = typeof step === "number" ? { step } : undefined;
-    if (hasAnalyticsConsent()) {
-      window.gtag?.("event", event, params);
-    }
-    if (shouldTrackAnalyticsPath(window.location.pathname)) {
-      window.fbq?.("trackCustom", event, params);
-    }
-  } catch {
-    /* analytics is best-effort */
-  }
-}
-
-/** Dispara Meta + Google juntos (checkout / compra). */
-export function trackCheckoutEvent(
-  event: "InitiateCheckout" | "Purchase",
-  params?: { value?: number; currency?: string; content_name?: string; transaction_id?: string },
-) {
-  trackMetaEvent(event, {
-    value: params?.value,
-    currency: params?.currency || "BRL",
-    content_name: params?.content_name || "Atestado Médico",
-  });
-  trackGoogleEvent(event === "Purchase" ? "purchase" : "begin_checkout", {
-    value: params?.value,
-    currency: params?.currency || "BRL",
-    transaction_id: params?.transaction_id,
-  });
 }

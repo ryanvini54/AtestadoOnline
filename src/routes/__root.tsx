@@ -16,8 +16,6 @@ import "@fontsource/plus-jakarta-sans/600.css";
 import "@fontsource/plus-jakarta-sans/700.css";
 import {
   AnalyticsConsentPrompt,
-  META_PIXEL_ID,
-  META_PIXEL_INIT_SCRIPT,
   TrackingPixels,
 } from "../lib/tracking-pixels";
 import { WhatsAppFloatingButton } from "../components/WhatsAppFloatingButton";
@@ -119,18 +117,8 @@ function RootShell({ children }: { children: ReactNode }) {
     <html lang="pt-BR" style={{ colorScheme: "only light" }}>
       <head>
         <HeadContent />
-        <script dangerouslySetInnerHTML={{ __html: META_PIXEL_INIT_SCRIPT }} />
       </head>
       <body className="antialiased">
-        <noscript>
-          <img
-            height="1"
-            width="1"
-            style={{ display: "none" }}
-            src={`https://www.facebook.com/tr?id=${META_PIXEL_ID}&ev=PageView&noscript=1`}
-            alt=""
-          />
-        </noscript>
         {children}
         <Scripts />
       </body>

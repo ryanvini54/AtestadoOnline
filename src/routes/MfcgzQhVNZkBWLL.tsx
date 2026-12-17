@@ -19,7 +19,9 @@ import {
   adminLogin,
   adminMarcarStatus,
   adminRevogarConsentimento,
+  adminRevogarDocumento,
 } from "@/lib/admin.functions";
+import { AdminSalesCenter } from "@/components/AdminSalesCenter";
 import { getHospitalById, HOSPITALS } from "@/lib/hospitais";
 import { MOTIVOS_SAUDE } from "@/lib/cid-categorias";
 import { UFS, mascaraCep, mascaraCpf, mascaraTelefone } from "@/lib/funnel-utils";
@@ -30,8 +32,24 @@ import {
   sugerirSlugConvite,
 } from "@/lib/funnel-invite";
 import { adminListarConvites, adminSalvarConvite } from "@/lib/convite.functions";
+import { adminListarCids } from "@/lib/cid.functions";
+import { CID_CATALOGO_BASE, CID_GRUPOS_ADMIN } from "@/lib/cid-catalog-official";
+import { AdminCidManager } from "@/components/AdminCidManager";
+import { AdminFinancialDashboard } from "@/components/AdminFinancialDashboard";
+import { AdminIntegrationsHealth } from "@/components/AdminIntegrationsHealth";
+import { AdminX1SalesManager } from "@/components/AdminX1SalesManager";
 import { adminCriarLinkPagamento, adminListarLinksPagamento } from "@/lib/link-pagamento.functions";
+import { pdfDataUrlToPng } from "@/lib/pdf-preview-image";
 import { formatarPreco, labelDias, PLANOS_DIAS, precoPorDias } from "@/lib/precos-atestado";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 export const Route = createFileRoute("/MfcgzQhVNZkBWLL")({
   head: () => ({
@@ -75,12 +93,14 @@ function formatarTel(tel: string) {
 function statusLabel(s: string) {
   if (s === "entregue") return "Entregue";
   if (s === "pago") return "Pago";
-  return "Lead / prévia";
+  if (s === "cancelado") return "Cancelado";
+  return "Pendente / prévia";
 }
 
 function statusClass(s: string) {
   if (s === "entregue") return "bg-emerald-100 text-emerald-800";
   if (s === "pago") return "bg-amber-100 text-amber-900";
+  if (s === "cancelado") return "bg-red-100 text-red-800";
   return "bg-sky-100 text-sky-800";
 }
 
@@ -104,6 +124,8 @@ function LeadDetailModal({
   onBaixar,
   onMarcarPago,
   onMarcarEntregue,
+  onMarcarCancelado,
+  onRevogarDocumento,
   onExcluir,
   onRevogarConsentimento,
 }: {
@@ -114,6 +136,8 @@ function LeadDetailModal({
   onBaixar: () => void;
   onMarcarPago: () => void;
   onMarcarEntregue: () => void;
+  onMarcarCancelado: () => void;
+  onRevogarDocumento?: () => void;
   onExcluir: () => void;
   onRevogarConsentimento: () => void;
 }) {
@@ -258,6 +282,26 @@ function LeadDetailModal({
               Marcar entregue
             </button>
           ) : null}
+          {lead.status !== "cancelado" ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onMarcarCancelado}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Cancelar solicitação
+            </button>
+          ) : null}
+          {lead.tokenValidacao && onRevogarDocumento ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onRevogarDocumento}
+              className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900 hover:bg-amber-100"
+            >
+              Revogar documento
+            </button>
+          ) : null}
           <button
             type="button"
             disabled={busy}
@@ -300,10 +344,12 @@ function AdminDashboard() {
   const [loadingDash, setLoadingDash] = useState(false);
   const [erro, setErro] = useState("");
   const [busca, setBusca] = useState("");
-  const [filtroStatus, setFiltroStatus] = useState<"todos" | "preview" | "pago" | "entregue">(
-    "todos",
-  );
-  const [tab, setTab] = useState<"leads" | "link" | "pagamento" | "manual" | "acessos">("leads");
+  const [filtroStatus, setFiltroStatus] = useState<
+    "todos" | "preview" | "pago" | "entregue" | "cancelado"
+  >("todos");
+  const [tab, setTab] = useState<
+    "leads" | "x1" | "financeiro" | "link" | "pagamento" | "manual" | "cid" | "vendas" | "integracoes" | "acessos"
+  >("leads");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState("");
   const [leadModal, setLeadModal] = useState<Lead | null>(null);
@@ -425,7 +471,7 @@ function AdminDashboard() {
     window.open(`/MfcgzQhVNZkBWLL/pdf/${id}`, "_blank", "noopener,noreferrer");
   }
 
-  async function marcar(id: string, status: "pago" | "entregue" | "preview") {
+  async function marcar(id: string, status: "pago" | "entregue" | "preview" | "cancelado") {
     if (!session) return;
     setBusyId(id);
     try {
@@ -488,6 +534,32 @@ function AdminDashboard() {
     }
   }
 
+  async function revogarDocumentoLead(lead: Lead) {
+    if (!session || !lead.tokenValidacao) return;
+    const motivo = window.prompt(
+      `Motivo da revogação do documento de ${lead.paciente}:`,
+      "Revogado administrativamente",
+    );
+    if (!motivo || !motivo.trim()) return;
+    setBusyId(lead.id);
+    setErro("");
+    try {
+      const res = await adminRevogarDocumento({
+        data: { session, tokenOrCode: lead.tokenValidacao, motivo: motivo.trim() },
+      });
+      if (!res.success) {
+        setErro(res.message);
+        return;
+      }
+      setOkMsg(`Documento ${res.documentCode} revogado no portal de verificação.`);
+      await carregar(session);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "Erro ao revogar documento");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   if (!session) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#0f172a] px-4">
@@ -528,6 +600,9 @@ function AdminDashboard() {
 
   const stats = dash && "stats" in dash && dash.success ? dash.stats : null;
   const charts = dash && "charts" in dash && dash.success ? dash.charts : null;
+  const alertas = dash && "alertas" in dash && dash.success ? dash.alertas : [];
+  const eventosRecentes =
+    dash && "eventosRecentes" in dash && dash.success ? dash.eventosRecentes : [];
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900">
@@ -540,6 +615,18 @@ function AdminDashboard() {
             <h1 className="text-lg font-bold">Painel operacional</h1>
           </div>
           <div className="flex items-center gap-2">
+            <a
+              href={
+                typeof window !== "undefined" && window.location.hostname === "localhost"
+                  ? "http://localhost:8082/"
+                  : (import.meta.env.VITE_CRM_URL || "/crm")
+              }
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-100"
+            >
+              Abrir CRM ↗
+            </a>
             <button
               type="button"
               onClick={() => session && carregar(session)}
@@ -592,19 +679,15 @@ function AdminDashboard() {
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-8">
           {[
-            { l: "Clientes", v: stats?.totalPreviews ?? "—", sub: "registros" },
-            { l: "Hoje", v: stats?.previewsHoje ?? "—", sub: "novos" },
+            { l: "Solicitações", v: stats?.totalPreviews ?? "—", sub: `${stats?.previewsHoje ?? 0} hoje` },
+            { l: "Pendentes", v: stats?.pendentes ?? "—", sub: `${stats?.pagamentosPendentes ?? 0} Pix pend.` },
             { l: "Pagos", v: stats?.pagos ?? "—", sub: `${stats?.conversaoPct ?? 0}% conv.` },
-            { l: "Entregues", v: stats?.entregues ?? "—", sub: "PDF final" },
+            { l: "Concluídos", v: stats?.concluidos ?? "—", sub: "PDF entregue" },
+            { l: "Cancelados", v: stats?.cancelados ?? 0, sub: `${stats?.pagamentosFalhos ?? 0} Pix exp./falha` },
             {
               l: "Sessões",
               v: stats?.sessoesRastreadas ?? "—",
-              sub: "com consentimento",
-            },
-            {
-              l: "Inativas",
-              v: stats?.sessoesInativas ?? "—",
-              sub: "sem atividade >30 min",
+              sub: `${stats?.sessoesInativas ?? 0} inativas >30m`,
             },
             {
               l: "Faturamento",
@@ -753,13 +836,69 @@ function AdminDashboard() {
           </div>
         ) : null}
 
+        {dash && dash.success ? (
+          <div className="mt-4 grid gap-4 lg:grid-cols-2">
+            <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <h2 className="text-sm font-bold text-slate-900">Alertas operacionais</h2>
+              {alertas.length > 0 ? (
+                <ul className="mt-2.5 space-y-2">
+                  {alertas.map((alerta) => (
+                    <li
+                      key={alerta.id}
+                      className={`rounded-lg border px-3 py-2 text-xs ${
+                        alerta.nivel === "critical"
+                          ? "border-red-200 bg-red-50 text-red-900"
+                          : alerta.nivel === "warning"
+                            ? "border-amber-200 bg-amber-50 text-amber-900"
+                            : "border-sky-200 bg-sky-50 text-sky-900"
+                      }`}
+                    >
+                      <strong className="block">{alerta.titulo}</strong>
+                      <span className="mt-0.5 block opacity-90">{alerta.descricao}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-2 text-xs text-slate-400">Nenhum alerta operacional no momento.</p>
+              )}
+            </section>
+            <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <h2 className="text-sm font-bold text-slate-900">Eventos recentes</h2>
+              {eventosRecentes.length > 0 ? (
+                <ul className="mt-2.5 max-h-40 space-y-1.5 overflow-y-auto text-xs">
+                  {eventosRecentes.slice(0, 10).map((ev) => (
+                    <li
+                      key={ev.id}
+                      className="flex items-center justify-between gap-2 rounded-md border border-slate-100 bg-slate-50 px-2.5 py-1.5"
+                    >
+                      <span className="truncate text-slate-700">{ev.resumo}</span>
+                      <span className="shrink-0 text-[11px] text-slate-400">
+                        {formatarData(ev.em)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-2 text-xs text-slate-400">
+                  Eventos operacionais recentes aparecerão aqui.
+                </p>
+              )}
+            </section>
+          </div>
+        ) : null}
+
         <div className="mt-6 flex flex-wrap items-center gap-2">
           {(
             [
               ["leads", `Clientes (${leads.length})`],
+              ["x1", "Vendas X1"],
+              ["financeiro", "Financeiro"],
               ["link", "Link cliente"],
               ["pagamento", "Link pagar"],
               ["manual", "Criar manual"],
+              ["cid", "Classificação CID"],
+              ["vendas", "Central de Vendas X1"],
+              ["integracoes", "Integrações & WhatsApp"],
               ["acessos", `Triagem (${stats?.totalAcessos ?? 0})`],
             ] as const
           ).map(([id, label]) => (
@@ -779,6 +918,16 @@ function AdminDashboard() {
         {tab === "link" && session ? <FormularioLinkCliente session={session} /> : null}
 
         {tab === "pagamento" && session ? <FormularioLinkPagamento session={session} /> : null}
+
+        {tab === "cid" && session ? <AdminCidManager session={session} /> : null}
+
+        {tab === "vendas" && session ? <AdminSalesCenter session={session} /> : null}
+
+        {tab === "x1" && session ? <AdminX1SalesManager session={session} /> : null}
+
+        {tab === "financeiro" && session ? <AdminFinancialDashboard session={session} /> : null}
+
+        {tab === "integracoes" && session ? <AdminIntegrationsHealth session={session} /> : null}
 
         {tab === "manual" && session ? (
           <FormularioManual
@@ -811,9 +960,10 @@ function AdminDashboard() {
                 className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
               >
                 <option value="todos">Todos os status</option>
-                <option value="preview">Lead / prévia</option>
+                <option value="preview">Pendente / prévia</option>
                 <option value="pago">Pago</option>
                 <option value="entregue">Entregue</option>
+                <option value="cancelado">Cancelado</option>
               </select>
             </div>
 
@@ -853,12 +1003,12 @@ function AdminDashboard() {
                             </td>
                             <td className="px-3 py-3">
                               <div className="font-semibold text-slate-900">{s.paciente}</div>
-                              <div className="text-xs text-slate-500">{formatarCpf(s.cpf)}</div>
+                              <div className="text-xs text-slate-500">{s.cpfMascarado}</div>
                             </td>
                             <td className="px-3 py-3 text-slate-700">
                               <div>{s.hospitalNome}</div>
-                              {s.cid ? (
-                                <div className="text-xs text-slate-400">{s.cid}</div>
+                              {s.temPdf ? (
+                                <div className="text-xs text-emerald-700">Prévia pronta</div>
                               ) : (
                                 <div className="text-xs text-amber-600">Sem prévia</div>
                               )}
@@ -935,6 +1085,8 @@ function AdminDashboard() {
                 onBaixar={() => baixarPdfFinal(leadModal.id)}
                 onMarcarPago={() => marcar(leadModal.id, "pago")}
                 onMarcarEntregue={() => marcar(leadModal.id, "entregue")}
+                onMarcarCancelado={() => marcar(leadModal.id, "cancelado")}
+                onRevogarDocumento={() => void revogarDocumentoLead(leadModal)}
                 onExcluir={() => excluirLead(leadModal.id, leadModal.paciente)}
                 onRevogarConsentimento={() =>
                   revogarConsentimento(leadModal.id, leadModal.paciente)
@@ -1194,7 +1346,7 @@ function FormularioLinkCliente({ session }: { session: string }) {
         return;
       }
       const base =
-        typeof window !== "undefined" ? window.location.origin : "https://meuatestado.xyz";
+        typeof window !== "undefined" ? window.location.origin : "https://www.meuatestado.co";
       const link = montarUrlConviteAmigavel(base, r.slug);
       const zap = mensagemWhatsAppConvite(form.nome, link);
       setForm((f) => ({ ...f, slug: r.slug }));
@@ -1289,7 +1441,7 @@ function FormularioLinkCliente({ session }: { session: string }) {
         <label className="text-sm font-medium text-slate-700 sm:col-span-2">
           Link amigável
           <div className="mt-1 flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
-            <span className="shrink-0 text-slate-400">meuatestado.xyz/c/</span>
+            <span className="shrink-0 text-slate-400">meuatestado.co/c/</span>
             <input
               className="min-w-0 flex-1 bg-transparent font-mono text-slate-900 outline-none"
               value={form.slug}
@@ -1442,7 +1594,7 @@ function FormularioLinkCliente({ session }: { session: string }) {
                     const base =
                       typeof window !== "undefined"
                         ? window.location.origin
-                        : "https://meuatestado.xyz";
+                        : "https://www.meuatestado.co";
                     const link = montarUrlConviteAmigavel(base, it.slug);
                     setUrl(link);
                     setMsgZap(mensagemWhatsAppConvite(it.nome, link));
@@ -1907,8 +2059,56 @@ function FormularioManual({
 }) {
   const [form, setForm] = useState(MANUAL_INICIAL);
   const [busy, setBusy] = useState(false);
+  const [incluirQrCode, setIncluirQrCode] = useState(true);
+  const [gerarComMarcaDagua, setGerarComMarcaDagua] = useState(false);
+  const [cidOptions, setCidOptions] = useState<
+    Array<{ codigo: string; grupoAdmin: string; nomeCurto: string; descricao: string }>
+  >(() =>
+    CID_CATALOGO_BASE.filter((c) => c.ativo).map((c) => ({
+      codigo: c.codigo,
+      grupoAdmin: c.grupoAdmin,
+      nomeCurto: c.nomeCurto,
+      descricao: c.descricaoOficial,
+    })),
+  );
+  const [cidSelecionado, setCidSelecionado] = useState<string>("");
 
-  const motivo = MOTIVOS_SAUDE.find((m) => m.id === form.motivoId) ?? MOTIVOS_SAUDE[0];
+  useEffect(() => {
+    let active = true;
+    void adminListarCids({ data: { session, status: "ativos" } })
+      .then((res) => {
+        if (!active || !res.success || res.items.length === 0) return;
+        setCidOptions(
+          res.items.map((item) => ({
+            codigo: item.codigo,
+            grupoAdmin: item.grupoAdmin || "Outros / Clínico geral",
+            nomeCurto: item.nomeCurto || item.descricaoOficial,
+            descricao: item.descricaoOficial,
+          })),
+        );
+      })
+      .catch(() => {
+        /* fallback para CID_CATALOGO_BASE */
+      });
+    return () => {
+      active = false;
+    };
+  }, [session]);
+
+  const gruposCid = useMemo(() => {
+    const porGrupo = new Map<string, typeof cidOptions>();
+    for (const g of CID_GRUPOS_ADMIN) {
+      porGrupo.set(g, []);
+    }
+    for (const opt of cidOptions) {
+      const lista = porGrupo.get(opt.grupoAdmin);
+      if (lista) lista.push(opt);
+      else porGrupo.set(opt.grupoAdmin, [opt]);
+    }
+    return Array.from(porGrupo.entries()).filter(([, itens]) => itens.length > 0);
+  }, [cidOptions]);
+
+  const motivo = cidOptions.find((c) => c.codigo === cidSelecionado);
 
   function set<K extends keyof typeof MANUAL_INICIAL>(k: K, v: (typeof MANUAL_INICIAL)[K]) {
     setForm((f) => ({ ...f, [k]: v }));
@@ -1916,7 +2116,10 @@ function FormularioManual({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!motivo) return;
+    if (!motivo) {
+      onError("Selecione o CID antes de gerar o documento.");
+      return;
+    }
     setBusy(true);
     try {
       const r = await adminCriarManual({
@@ -1929,7 +2132,7 @@ function FormularioManual({
           telefone: form.telefone,
           email: form.email,
           dataNascimento: form.dataNascimento,
-          cid: motivo.cid,
+          cid: motivo.codigo,
           doenca: motivo.descricao,
           dataInicio: form.dataInicio,
           diasAfastamento: Number(form.diasAfastamento) || 1,
@@ -1941,6 +2144,8 @@ function FormularioManual({
           uf: form.uf,
           clinicaNome: form.clinicaNome,
           clinicaEndereco: form.clinicaEndereco,
+          incluirQrCode,
+          gerarComMarcaDagua,
           baixarPdf: true,
         },
       });
@@ -1949,15 +2154,21 @@ function FormularioManual({
         return;
       }
       if (r.pdf && r.filename) {
+        const downloadHref =
+          gerarComMarcaDagua ? await pdfDataUrlToPng(r.pdf, 2) : r.pdf;
         const a = document.createElement("a");
-        a.href = r.pdf;
+        a.href = downloadHref;
         a.download = r.filename;
         document.body.appendChild(a);
         a.click();
         a.remove();
       }
       setForm({ ...MANUAL_INICIAL, hospitalId: form.hospitalId, uf: form.uf, cidade: form.cidade });
-      await onDone(`Cliente ${form.nome} criado. PDF baixado.`);
+      await onDone(
+        gerarComMarcaDagua
+          ? `Prévia PNG de ${form.nome} gerada com marca d'água.`
+          : `Cliente ${form.nome} criado. PDF final baixado.`,
+      );
     } catch (err) {
       onError(err instanceof Error ? err.message : "Erro ao criar atestado");
     } finally {
@@ -2072,20 +2283,32 @@ function FormularioManual({
           />
         </label>
 
-        <label className="text-sm font-medium text-slate-700 sm:col-span-2">
-          Motivo / CID
-          <select
-            className={fieldClass()}
-            value={form.motivoId}
-            onChange={(e) => set("motivoId", e.target.value)}
-          >
-            {MOTIVOS_SAUDE.filter((m) => m.id !== "outro").map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label} ({m.cid})
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="text-sm font-medium text-slate-700 sm:col-span-2">
+          <label className="mb-1 block text-sm font-medium text-slate-700">CID</label>
+          <Select value={cidSelecionado} onValueChange={setCidSelecionado}>
+            <SelectTrigger className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800 shadow-none focus:ring-2 focus:ring-[#00995D]/30">
+              <SelectValue placeholder="Selecione o CID" />
+            </SelectTrigger>
+            <SelectContent className="z-50 max-h-80 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+              {gruposCid.map(([grupoNome, itens]) => (
+                <SelectGroup key={grupoNome}>
+                  <SelectLabel className="px-3 py-2 text-sm font-bold text-slate-900">
+                    {grupoNome}
+                  </SelectLabel>
+                  {itens.map((c) => (
+                    <SelectItem
+                      key={c.codigo}
+                      value={c.codigo}
+                      className="cursor-pointer rounded-lg px-3 py-2 text-sm text-slate-700 focus:bg-[#d8f3dc] focus:text-[#116434] data-[state=checked]:bg-[#d8f3dc]/80 data-[state=checked]:text-[#116434]"
+                    >
+                      {c.codigo} — {c.nomeCurto}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
 
         <label className="text-sm font-medium text-slate-700">
           Data início
@@ -2192,6 +2415,64 @@ function FormularioManual({
             onChange={(e) => set("clinicaEndereco", e.target.value)}
           />
         </label>
+
+        <div className="space-y-2.5 pt-2 sm:col-span-2">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={incluirQrCode}
+            onClick={() => setIncluirQrCode((v) => !v)}
+            className={`flex w-full cursor-pointer items-start gap-3 rounded-xl border px-4 py-3.5 text-left transition ${
+              incluirQrCode
+                ? "border-[#00995D]/40 bg-[#f4fbf6]"
+                : "border-slate-200 bg-white hover:bg-slate-50"
+            }`}
+          >
+            <span
+              className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${
+                incluirQrCode ? "border-[#00995D]" : "border-slate-400"
+              }`}
+            >
+              {incluirQrCode ? <span className="h-2 w-2 rounded-full bg-[#00995D]" /> : null}
+            </span>
+            <span>
+              <strong className="block text-sm font-semibold text-slate-900">
+                QR Code de validação
+              </strong>
+              <span className="mt-0.5 block text-xs text-slate-600">
+                Canto superior direito. Ao escanear, abre a página de validação do atestado.
+              </span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={gerarComMarcaDagua}
+            onClick={() => setGerarComMarcaDagua((v) => !v)}
+            className={`flex w-full cursor-pointer items-start gap-3 rounded-xl border px-4 py-3.5 text-left transition ${
+              gerarComMarcaDagua
+                ? "border-[#00995D]/40 bg-[#f4fbf6]"
+                : "border-slate-200 bg-white hover:bg-slate-50"
+            }`}
+          >
+            <span
+              className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${
+                gerarComMarcaDagua ? "border-[#00995D]" : "border-slate-400"
+              }`}
+            >
+              {gerarComMarcaDagua ? <span className="h-2 w-2 rounded-full bg-[#00995D]" /> : null}
+            </span>
+            <span>
+              <strong className="block text-sm font-semibold text-slate-900">
+                Gerar com marca d'água (prévia)
+              </strong>
+              <span className="mt-0.5 block text-xs text-slate-600">
+                Marcado: baixa PNG com “Prévia · Não válido”. Desmarcado: PDF entregável.
+              </span>
+            </span>
+          </button>
+        </div>
       </div>
 
       <button
@@ -2199,7 +2480,11 @@ function FormularioManual({
         disabled={busy}
         className="mt-6 w-full rounded-lg bg-[#00995D] py-3 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50 sm:w-auto sm:px-8"
       >
-        {busy ? "Gerando…" : "Criar e baixar PDF final"}
+        {busy
+          ? "Gerando…"
+          : gerarComMarcaDagua
+            ? "Criar e baixar prévia PNG"
+            : "Criar e baixar PDF final"}
       </button>
     </form>
   );

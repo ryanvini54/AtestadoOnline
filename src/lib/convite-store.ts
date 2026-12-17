@@ -73,21 +73,12 @@ async function hydrate(): Promise<StoreShape> {
   return memory();
 }
 
-async function persist(store: StoreShape) {
+async function persistSingle(record: ConviteGravado, store: StoreShape) {
   g.__meuatestadoConvites = store;
   const redis = getRedis();
   if (redis) {
     try {
-      if (Object.keys(store).length === 0) {
-        await redis.del(REDIS_KEYS.convites);
-        return;
-      }
-      const flat: Record<string, string> = {};
-      for (const [slug, rec] of Object.entries(store)) {
-        flat[slug] = JSON.stringify(rec);
-      }
-      await redis.del(REDIS_KEYS.convites);
-      await redis.hset(REDIS_KEYS.convites, flat);
+      await redis.hset(REDIS_KEYS.convites, { [record.slug]: JSON.stringify(record) });
       return;
     } catch (err) {
       console.error("[convite-store] falha ao gravar Redis", err);
@@ -152,7 +143,7 @@ export async function salvarConviteSlug(
     convite,
   };
   store[slug] = record;
-  await persist(store);
+  await persistSingle(record, store);
   return { success: true, record };
 }
 

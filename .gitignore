@@ -32,6 +32,8 @@ pdf-layout*.pdf
 
 # Validações de atestado (QR)
 data/
+crm/data/
+crm/dist/
 
 # Wrangler / Cloudflare
 .wrangler/

@@ -39,6 +39,7 @@ export async function pdfDataUrlToPreviewImage(
   pdfDataUrl: string,
   quality = 0.4,
   scale = 1.1,
+  mimeType: "image/jpeg" | "image/png" = "image/jpeg",
 ): Promise<string> {
   let pdfjs: typeof import("pdfjs-dist");
   try {
@@ -89,7 +90,9 @@ export async function pdfDataUrlToPreviewImage(
       /* ignore */
     }
 
-    return canvas.toDataURL("image/jpeg", quality);
+    return mimeType === "image/png"
+      ? canvas.toDataURL("image/png")
+      : canvas.toDataURL("image/jpeg", quality);
   } finally {
     if (canvas) {
       canvas.width = 0;
@@ -101,4 +104,8 @@ export async function pdfDataUrlToPreviewImage(
       console.error("[pdf-preview] falha ao liberar recursos do PDF", error);
     }
   }
+}
+
+export function pdfDataUrlToPng(pdfDataUrl: string, scale = 2): Promise<string> {
+  return pdfDataUrlToPreviewImage(pdfDataUrl, 1, scale, "image/png");
 }

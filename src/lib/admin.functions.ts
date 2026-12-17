@@ -8,8 +8,11 @@ import {
   buscarSolicitacao,
   excluirSolicitacao,
   listarAcessos,
+  listarEventosOperacionais,
   listarSolicitacoes,
+  mascararCpfAdmin,
   registrarAcesso,
+  registrarEventoOperacional,
   salvarSolicitacao,
   removerEventosAnalyticsSession,
   revogarConsentimentoRecuperacao,
@@ -21,13 +24,15 @@ import { clientMeta } from "./request-meta.ts";
 import { CID_REGEX, normalizarCid } from "./cid-opcoes.ts";
 import { textoDoencaNoAtestado } from "./cid-categorias.ts";
 import { medicoParaHospital, formatarCrmMedico } from "./medico-atestado.ts";
-import { salvarValidacao } from "./validacao-store.ts";
+import { revogarDocumento, salvarValidacao } from "./validacao-store.ts";
 import { addDiasIso } from "./funnel-utils.ts";
 import { formatarPreco, precoPorDias } from "./precos-atestado.ts";
 import { hasDurableRedis, redisEnvDebug } from "./redis.ts";
 import { listarPagamentos } from "./pagamento-store.ts";
 import { ETAPAS_FUNIL, labelEtapaFunil, numeroEtapaDePath } from "./funnel-etapas.ts";
 import { readEnv } from "./env.ts";
+import { emitirEventoCore, obterSaudeOutboxCore, reprocessarEventosFalhos } from "./integration-events.ts";
+import { validateCpfFormatAndDigits } from "./cpf-validation.ts";
 
 function exigirSessao(session: string) {
   if (!validarSessaoAdmin(session)) {
@@ -57,18 +62,26 @@ export const adminDashboard = createServerFn({ method: "POST" })
         message: "Sessão admin inválida ou expirada",
       };
     }
-    const [solicitacoes, acessos, pagamentos] = await Promise.all([
+    const [solicitacoes, acessos, pagamentos, eventosRecentes] = await Promise.all([
       listarSolicitacoes(),
       listarAcessos(20_000),
       listarPagamentos(),
+      listarEventosOperacionais(25),
     ]);
     const hoje = new Date().toISOString().slice(0, 10);
     const previewsHoje = solicitacoes.filter((s) => s.criadoEm.startsWith(hoje)).length;
     const entregues = solicitacoes.filter((s) => s.status === "entregue").length;
+    const cancelados = solicitacoes.filter((s) => s.status === "cancelado").length;
+    const pendentes = solicitacoes.filter((s) => s.status === "preview").length;
+    const concluidos = entregues;
     const pagos = solicitacoes.filter((s) => s.status === "pago" || s.status === "entregue").length;
     const comPrevia = solicitacoes.filter((s) => Boolean(s.tokenValidacao && s.cid)).length;
 
     const pagosPix = pagamentos.filter((p) => p.status === "paid");
+    const pagamentosPendentes = pagamentos.filter((p) => p.status === "pending").length;
+    const pagamentosFalhos = pagamentos.filter(
+      (p) => p.status === "failed" || p.status === "expired",
+    ).length;
     const faturamentoBruto = pagosPix.reduce((sum, p) => sum + (p.amount || 0), 0);
     const faturamentoLiquido = pagosPix.reduce((sum, p) => sum + (p.netAmount || p.amount || 0), 0);
     const faturamentoHoje = pagosPix
@@ -161,6 +174,7 @@ export const adminDashboard = createServerFn({ method: "POST" })
         status: s.status,
         paciente: s.paciente,
         cpf: s.cpf,
+        cpfMascarado: mascararCpfAdmin(s.cpf),
         telefone: s.telefone || "",
         email: s.email || "",
         whatsapp: wa,
@@ -174,6 +188,7 @@ export const adminDashboard = createServerFn({ method: "POST" })
         valor: precoPorDias(s.diasAfastamento || 1),
         valorFormatado: formatarPreco(precoPorDias(s.diasAfastamento || 1)),
         validacaoUrl: s.validacaoUrl,
+        tokenValidacao: s.tokenValidacao,
         entregueEm: s.entregueEm,
         pdfFinalGeradoEm: s.pdfFinalGeradoEm,
         temPdf: Boolean(s.tokenValidacao && s.input?.cid),
@@ -197,6 +212,41 @@ export const adminDashboard = createServerFn({ method: "POST" })
         "",
     }));
 
+    const alertas: Array<{
+      id: string;
+      nivel: "info" | "warning" | "critical";
+      titulo: string;
+      descricao: string;
+    }> = [];
+    if (!hasDurableRedis()) {
+      alertas.push({
+        id: "no-redis",
+        nivel: "critical",
+        titulo: "Armazenamento durável não detectado",
+        descricao: "Configure UPSTASH_REDIS_REST_URL/KV_REST_API_URL para persistência compartilhada.",
+      });
+    }
+    const limitePixAntigo = Date.now() - 30 * 60 * 1000;
+    const pixAntigosPendentes = pagamentos.filter(
+      (p) => p.status === "pending" && Date.parse(p.createdAt || "") <= limitePixAntigo,
+    ).length;
+    if (pixAntigosPendentes > 0) {
+      alertas.push({
+        id: "pix-stale",
+        nivel: "warning",
+        titulo: `${pixAntigosPendentes} pagamento(s) Pix pendente(s) há mais de 30 min`,
+        descricao: "Verifique confirmações no gateway ou contatos elegíveis para acompanhamento.",
+      });
+    }
+    if (sessoesInativas > 0) {
+      alertas.push({
+        id: "inactive-sessions",
+        nivel: "info",
+        titulo: `${sessoesInativas} sessão(ões) inativa(s) no funil`,
+        descricao: "Sessões com mais de 30 minutos sem nova etapa registrada.",
+      });
+    }
+
     return {
       success: true as const,
       durableStorage: hasDurableRedis(),
@@ -204,8 +254,13 @@ export const adminDashboard = createServerFn({ method: "POST" })
       stats: {
         totalPreviews: solicitacoes.length,
         previewsHoje,
+        pendentes,
+        concluidos,
+        cancelados,
         pagos,
         entregues,
+        pagamentosPendentes,
+        pagamentosFalhos,
         totalAcessos: acessos.length,
         sessoesRastreadas: ultimaEtapaPorSessao.size,
         sessoesInativas,
@@ -217,6 +272,8 @@ export const adminDashboard = createServerFn({ method: "POST" })
         ticketMedio: Math.round(ticketMedio * 100) / 100,
         conversaoPct: comPrevia > 0 ? Math.round((pagos / comPrevia) * 1000) / 10 : 0,
       },
+      eventosRecentes,
+      alertas,
       charts: {
         receitaPorDia,
         funil,
@@ -291,7 +348,7 @@ export const adminMarcarStatus = createServerFn({ method: "POST" })
       .object({
         session: z.string().min(1),
         id: z.string().min(1),
-        status: z.enum(["preview", "pago", "entregue"]),
+        status: z.enum(["preview", "pago", "entregue", "cancelado"]),
       })
       .parse(d),
   )
@@ -303,6 +360,37 @@ export const adminMarcarStatus = createServerFn({ method: "POST" })
         : { status: data.status };
     const updated = await atualizarSolicitacao(data.id, patch);
     if (!updated) return { success: false as const, message: "Solicitação não encontrada" };
+    await registrarEventoOperacional({
+      tipo: "request.status_updated",
+      resumo: `Status da solicitação atualizado para ${data.status}`,
+      referenciaId: data.id,
+    });
+    try {
+      const eventType =
+        data.status === "pago"
+          ? "payment.confirmed"
+          : data.status === "entregue"
+            ? "request.completed"
+            : data.status === "cancelado"
+              ? "lead.unsubscribed"
+              : "form.step_completed";
+      await emitirEventoCore({
+        event_type: eventType,
+        request_ref: updated.id,
+        lead_ref: {
+          name: updated.paciente,
+          phone_e164: updated.telefone,
+          email: updated.email,
+        },
+        metadata: {
+          status: data.status,
+          source: "admin_manual_status",
+          days_requested: updated.diasAfastamento,
+        },
+      });
+    } catch (err) {
+      console.error("[adminMarcarStatus] emitirEventoCore falhou", err);
+    }
     return { success: true as const };
   });
 
@@ -323,12 +411,27 @@ export const adminRevogarConsentimento = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => {
     exigirSessao(data.session);
+    const prev = await buscarSolicitacao(data.id);
     const ok = await revogarConsentimentoRecuperacao(data.id);
     if (!ok) {
       return {
         success: false as const,
         message: "Lead não encontrado ou sem autorização de recuperação ativa.",
       };
+    }
+    try {
+      await emitirEventoCore({
+        event_type: "lead.unsubscribed",
+        request_ref: data.id,
+        lead_ref: {
+          name: prev?.paciente,
+          phone_e164: prev?.telefone,
+          email: prev?.email,
+        },
+        metadata: { reason: "admin_revoked_recovery_consent" },
+      });
+    } catch (err) {
+      console.error("[adminRevogarConsentimento] emitirEventoCore falhou", err);
     }
     return { success: true as const };
   });
@@ -367,6 +470,21 @@ export const adminRegistrarAcesso = createServerFn({ method: "POST" })
       utmMedium: data.utmMedium,
       utmCampaign: data.utmCampaign,
     });
+    try {
+      await emitirEventoCore({
+        event_type: data.step <= 1 ? "form.started" : "form.step_completed",
+        metadata: {
+          step: data.step,
+          step_label: labelEtapaFunil(String(data.step)),
+          session_ref: sessionHash,
+          utm_source: data.utmSource ?? null,
+          utm_medium: data.utmMedium ?? null,
+          utm_campaign: data.utmCampaign ?? null,
+        },
+      });
+    } catch (err) {
+      console.error("[adminRegistrarAcesso] emitirEventoCore falhou", err);
+    }
     return { success: true as const };
   });
 
@@ -391,7 +509,9 @@ function origemPublica() {
     return (
       readEnv("VITE_APP_URL") ||
       readEnv("APP_URL") ||
-      (process.env.NODE_ENV === "production" ? "https://meuatestado.xyz" : "http://localhost:8081")
+      (process.env.NODE_ENV === "production"
+        ? "https://www.meuatestado.co"
+        : "http://localhost:8081")
     );
   }
 }
@@ -401,7 +521,10 @@ const manualSchema = z.object({
   modeloPdf: z.enum(["hospital", "meuatestado"]).optional().default("hospital"),
   hospitalId: z.string().min(1),
   nome: z.string().min(2),
-  cpf: z.string().min(11),
+  cpf: z
+    .string()
+    .min(11)
+    .refine((v) => validateCpfFormatAndDigits(v).valid, "CPF inválido"),
   telefone: z.string().optional().default(""),
   email: z.string().optional().default(""),
   dataNascimento: z.string().optional().default(""),
@@ -422,6 +545,8 @@ const manualSchema = z.object({
   clinicaNome: z.string().optional().default(""),
   clinicaEndereco: z.string().optional().default(""),
   tipoAtestado: z.string().optional().default("Atestado para Trabalho"),
+  incluirQrCode: z.boolean().optional().default(true),
+  gerarComMarcaDagua: z.boolean().optional().default(false),
   baixarPdf: z.boolean().optional().default(true),
 });
 
@@ -476,20 +601,25 @@ export const adminCriarManual = createServerFn({ method: "POST" })
       },
     };
 
-    const registroValidacao = await salvarValidacao({
-      paciente: input.nome,
-      cpf,
-      cidade: cidadeUf,
-      cid: data.cid,
-      doenca: doencaTxt,
-      dataAtendimento: formatarDataBr(data.dataInicio),
-      periodoAfastamento: dias === 1 ? "1 dia(s)" : `${dias} dia(s)`,
-      medico: medicoParaHospital(data.hospitalId).nome,
-      crm: formatarCrmMedico(medicoParaHospital(data.hospitalId), uf),
-      dataEmissao: `${formatarDataBr(data.dataInicio)} às ${input.horaChegada}`,
-    });
+    const registroValidacao = data.incluirQrCode
+      ? await salvarValidacao({
+          paciente: input.nome,
+          cpf,
+          cidade: cidadeUf,
+          hospital: clinicaNome,
+          cid: data.cid,
+          doenca: doencaTxt,
+          dataAtendimento: formatarDataBr(data.dataInicio),
+          periodoAfastamento: dias === 1 ? "1 dia(s)" : `${dias} dia(s)`,
+          medico: medicoParaHospital(data.hospitalId).nome,
+          crm: formatarCrmMedico(medicoParaHospital(data.hospitalId), uf),
+          dataEmissao: `${formatarDataBr(data.dataInicio)} às ${input.horaChegada}`,
+        })
+      : null;
 
-    const validacaoUrl = `${origemPublica()}/validar/${registroValidacao.token}`;
+    const validacaoUrl = registroValidacao
+      ? `${origemPublica()}/validar/${registroValidacao.token}`
+      : "";
     const meta = clientMeta();
 
     const lead = await salvarSolicitacao({
@@ -503,14 +633,39 @@ export const adminCriarManual = createServerFn({ method: "POST" })
       dataInicio: data.dataInicio,
       dataFim,
       diasAfastamento: dias,
-      tokenValidacao: registroValidacao.token,
+      tokenValidacao: registroValidacao?.token ?? "",
       validacaoUrl,
       ip: meta.ip,
       userAgent: meta.userAgent,
-      status: "pago",
+      status: data.gerarComMarcaDagua ? "preview" : "pago",
       input,
-      pdfFinalGeradoEm: new Date().toISOString(),
+      pdfFinalGeradoEm: data.gerarComMarcaDagua ? undefined : new Date().toISOString(),
     });
+
+    await registrarEventoOperacional({
+      tipo: "request.manual_created",
+      resumo: `Solicitação manual criada (${dias} dia(s))`,
+      referenciaId: lead.id,
+    });
+
+    try {
+      await emitirEventoCore({
+        event_type: data.gerarComMarcaDagua ? "form.step_completed" : "payment.confirmed",
+        request_ref: lead.id,
+        lead_ref: {
+          name: input.nome,
+          phone_e164: input.telefone,
+          email: input.email,
+        },
+        metadata: {
+          source: "admin_manual",
+          days_requested: dias,
+          is_preview: data.gerarComMarcaDagua,
+        },
+      });
+    } catch (err) {
+      console.error("[adminCriarManual] emitirEventoCore falhou", err);
+    }
 
     if (!data.baixarPdf) {
       return {
@@ -518,27 +673,131 @@ export const adminCriarManual = createServerFn({ method: "POST" })
         id: lead.id,
         pdf: null as string | null,
         filename: null as string | null,
+        formato: data.gerarComMarcaDagua ? ("png_previa" as const) : ("pdf" as const),
       };
     }
 
     const bytes = await buildAtestadoPdfBytes({
       ...input,
-      validacaoUrl,
-      marcaDagua: false,
+      validacaoUrl: validacaoUrl || undefined,
+      omitirQrCode: !data.incluirQrCode,
+      marcaDagua: data.gerarComMarcaDagua,
     });
 
-    const filename = `atestado-${input.nome
+    const slugNome = input.nome
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
       .replace(/[^a-zA-Z0-9]+/g, "-")
       .replace(/^-|-$/g, "")
       .toLowerCase()
-      .slice(0, 40)}.pdf`;
+      .slice(0, 40);
+    const filename = data.gerarComMarcaDagua
+      ? `previa-atestado-${slugNome || "documento"}.png`
+      : `atestado-${slugNome || "documento"}.pdf`;
 
     return {
       success: true as const,
       id: lead.id,
       pdf: bytesToDataUrl(bytes),
       filename,
+      formato: data.gerarComMarcaDagua ? ("png_previa" as const) : ("pdf" as const),
     };
+  });
+
+export const adminRevogarDocumento = createServerFn({ method: "POST" })
+  .validator((d: unknown) =>
+    z
+      .object({
+        session: z.string().min(1),
+        tokenOrCode: z.string().min(4),
+        motivo: z.string().trim().min(3).max(200),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }) => {
+    exigirSessao(data.session);
+    const res = await revogarDocumento(data.tokenOrCode, data.motivo);
+    if (!res.success) return res;
+    await registrarEventoOperacional({
+      tipo: "document.revoked",
+      resumo: `Documento ${res.documentCode} revogado administrativamente`,
+      referenciaId: res.documentCode,
+    });
+    return res;
+  });
+
+type CrmIntegrationHealthPayload = {
+  checkedAt: string;
+  coreSync: {
+    status: string;
+    lastSyncedAt: string | null;
+    receivedEvents: number;
+    failedEvents: number;
+    pendingEvents: number;
+  };
+  whatsappCloud: {
+    mode?: string;
+    provider: string;
+    status: string;
+    apiVersion: string;
+    phoneNumberIdMasked: string | null;
+    businessNumberMasked?: string | null;
+    accessTokenConfigured: boolean;
+    webhookConfigured: boolean;
+    lastActivityAt: string | null;
+    conversationsCount: number;
+    deliveryStats: {
+      queued: number;
+      sent: number;
+      delivered: number;
+      read: number;
+      failed: number;
+    };
+    optOutCount: number;
+  };
+};
+
+export const adminObterSaudeIntegracoes = createServerFn({ method: "POST" })
+  .validator((d: unknown) => z.object({ session: z.string().min(1) }).parse(d))
+  .handler(async ({ data }) => {
+    exigirSessao(data.session);
+    const outbox = await obterSaudeOutboxCore();
+    const crmBaseUrl =
+      readEnv("CRM_API_INTERNAL_URL") ||
+      (process.env.NODE_ENV !== "production" ? "http://127.0.0.1:8083" : undefined);
+    const internalToken =
+      readEnv("INTERNAL_API_TOKEN") ||
+      (process.env.NODE_ENV !== "production" ? "dev_internal_api_token_meuatestado_2026_ok" : undefined);
+
+    let crmReachable = false;
+    let crmHealth: CrmIntegrationHealthPayload | null = null;
+    if (crmBaseUrl && internalToken) {
+      try {
+        const res = await fetch(`${crmBaseUrl.replace(/\/+$/, "")}/api/v1/crm/integrations/health`, {
+          headers: { Authorization: `Bearer ${internalToken}` },
+          signal: AbortSignal.timeout(2500),
+        });
+        if (res.ok) {
+          crmReachable = true;
+          crmHealth = (await res.json()) as CrmIntegrationHealthPayload;
+        }
+      } catch {
+        crmReachable = false;
+      }
+    }
+
+    return {
+      success: true as const,
+      outbox,
+      crmReachable,
+      crmHealth,
+    };
+  });
+
+export const adminReprocessarOutboxCrm = createServerFn({ method: "POST" })
+  .validator((d: unknown) => z.object({ session: z.string().min(1) }).parse(d))
+  .handler(async ({ data }) => {
+    exigirSessao(data.session);
+    const result = await reprocessarEventosFalhos();
+    return { success: true as const, ...result };
   });
