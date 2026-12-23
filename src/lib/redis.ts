@@ -75,4 +75,5 @@ export const REDIS_KEYS = {
   outboxEvents: "meuatestado:outbox-events-v1",
   x1Sales: "meuatestado:x1-sales-v1",
   financialAudit: "meuatestado:financial-audit-v1",
+  adminUsers: "meuatestado:admin-users-v1",
 } as const;

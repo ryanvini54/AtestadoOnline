@@ -1,7 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { marcarPagoPorCpf, validarSessaoAdmin } from "./admin-store.ts";
+import { marcarPagoPorCpf } from "./admin-store.ts";
+import { resolverAtorSessao } from "./admin-users-store.ts";
 import { cpfValido, UFS } from "./funnel-utils.ts";
 import {
   atualizarLinkPagamento,
@@ -72,7 +73,8 @@ const EMPTY_TRACKING = {
 export const adminCriarLinkPagamento = createServerFn({ method: "POST" })
   .validator((data: unknown) => createLinkSchema.parse(data))
   .handler(async ({ data }) => {
-    if (!validarSessaoAdmin(data.session)) {
+    const actor = await resolverAtorSessao(data.session);
+    if (!actor) {
       return { success: false as const, message: "Sessão administrativa inválida ou expirada." };
     }
     if (process.env.NODE_ENV === "production" && !hasDurableRedis()) {
@@ -94,6 +96,9 @@ export const adminCriarLinkPagamento = createServerFn({ method: "POST" })
       days: data.dias,
       amount,
       paymentStatus: "pending",
+      criadoPorId: actor.role === "vendedor" ? actor.userId : "owner",
+      criadoPorNome: actor.nome,
+      criadoPorEmail: actor.email,
     };
 
     try {
@@ -125,24 +130,44 @@ export const adminCriarLinkPagamento = createServerFn({ method: "POST" })
 export const adminListarLinksPagamento = createServerFn({ method: "POST" })
   .validator((data: unknown) => z.object({ session: z.string().min(1) }).parse(data))
   .handler(async ({ data }) => {
-    if (!validarSessaoAdmin(data.session)) {
+    const actor = await resolverAtorSessao(data.session);
+    if (!actor) {
       return { success: false as const, message: "Sessão administrativa inválida ou expirada." };
     }
 
     try {
-      const items = await listarLinksPagamento(50);
+      const items = await listarLinksPagamento(200);
+      const filtrados =
+        actor.role === "vendedor"
+          ? items.filter((item) => item.criadoPorId === actor.userId)
+          : items;
       return {
         success: true as const,
-        items: items.map(({ code, createdAt, name, days, amount, uf, paymentStatus, paidAt }) => ({
-          code,
-          createdAt,
-          name,
-          days,
-          amount,
-          uf,
-          paymentStatus,
-          paidAt,
-        })),
+        items: filtrados
+          .slice(0, 80)
+          .map(
+            ({
+              code,
+              createdAt,
+              name,
+              days,
+              amount,
+              uf,
+              paymentStatus,
+              paidAt,
+              criadoPorNome,
+            }) => ({
+              code,
+              createdAt,
+              name,
+              days,
+              amount,
+              uf,
+              paymentStatus,
+              paidAt,
+              criadoPorNome: criadoPorNome || (actor.role === "owner" ? "Admin" : actor.nome),
+            }),
+          ),
       };
     } catch (error) {
       console.error("[adminListarLinksPagamento] falha ao listar links", {
@@ -271,6 +296,9 @@ export const gerarPixDoLink = createServerFn({ method: "POST" })
         diasAfastamento: record.days,
         pixLinkCode: record.code,
         analyticsConsent: false,
+        ...(record.criadoPorId ? { criadoPorId: record.criadoPorId } : {}),
+        ...(record.criadoPorNome ? { criadoPorNome: record.criadoPorNome } : {}),
+        ...(record.criadoPorEmail ? { criadoPorEmail: record.criadoPorEmail } : {}),
       };
 
       await salvarPagamento(pagamento);

@@ -8,6 +8,8 @@ export type ConviteGravado = {
   criadoEm: string;
   atualizadoEm: string;
   convite: ConviteCliente;
+  criadoPorId?: string;
+  criadoPorNome?: string;
 };
 
 type StoreShape = Record<string, ConviteGravado>;
@@ -106,6 +108,7 @@ export function slugValido(slug: string): boolean {
 export async function salvarConviteSlug(
   slugRaw: string,
   conviteInput: ConviteCliente,
+  autor?: { criadoPorId?: string; criadoPorNome?: string },
 ): Promise<{ success: true; record: ConviteGravado } | { success: false; message: string }> {
   const slug = normalizarSlug(slugRaw);
   if (!slugValido(slug)) {
@@ -141,6 +144,8 @@ export async function salvarConviteSlug(
     criadoEm: prev?.criadoEm ?? agora,
     atualizadoEm: agora,
     convite,
+    criadoPorId: prev?.criadoPorId ?? autor?.criadoPorId,
+    criadoPorNome: prev?.criadoPorNome ?? autor?.criadoPorNome,
   };
   store[slug] = record;
   await persistSingle(record, store);

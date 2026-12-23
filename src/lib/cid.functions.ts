@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { validarSessaoAdmin } from "./admin-store.ts";
+import { resolverAtorSessao } from "./admin-users-store.ts";
 import { CID_CATEGORIAS_OFICIAIS } from "./cid-catalog-official.ts";
 import {
   alternarStatusCid,
@@ -29,14 +30,17 @@ export const adminListarCids = createServerFn({ method: "POST" })
       .parse(d),
   )
   .handler(async ({ data }) => {
-    exigirSessao(data.session);
+    const actor = await resolverAtorSessao(data.session);
+    if (!actor) {
+      throw new Error("AUTH_REQUIRED: Sessão admin inválida ou expirada");
+    }
     const [items, historico] = await Promise.all([
       listarCids({
         busca: data.busca,
         categoria: data.categoria,
-        status: data.status,
+        status: actor.role === "vendedor" ? "ativos" : data.status,
       }),
-      listarHistoricoCid(50),
+      actor.role === "owner" ? listarHistoricoCid(50) : Promise.resolve([]),
     ]);
     return {
       success: true as const,

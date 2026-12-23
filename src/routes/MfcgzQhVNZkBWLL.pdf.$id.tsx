@@ -18,6 +18,7 @@ function AdminPdfViewerPage() {
   const { id } = Route.useParams();
   const navigate = useNavigate();
   const [session, setSession] = useState<string | null>(null);
+  const [loginEmail, setLoginEmail] = useState("");
   const [senha, setSenha] = useState("");
   const [erroLogin, setErroLogin] = useState("");
   const [loadingLogin, setLoadingLogin] = useState(false);
@@ -84,7 +85,7 @@ function AdminPdfViewerPage() {
     setLoadingLogin(true);
     setErroLogin("");
     try {
-      const r = await adminLogin({ data: { senha } });
+      const r = await adminLogin({ data: { email: loginEmail.trim(), senha } });
       if (!r.success) {
         setErroLogin(r.message);
         return;
@@ -124,6 +125,16 @@ function AdminPdfViewerPage() {
             Faça login para visualizar o PDF deste lead.
           </p>
           <label className="mt-6 block text-sm font-medium text-slate-700">
+            E-mail (para vendedores)
+            <input
+              type="email"
+              value={loginEmail}
+              onChange={(e) => setLoginEmail(e.target.value)}
+              placeholder="Deixe vazio se for administrador"
+              className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-slate-900 outline-none focus:ring-2 focus:ring-[#00995D]/30"
+            />
+          </label>
+          <label className="mt-4 block text-sm font-medium text-slate-700">
             Senha
             <input
               type="password"

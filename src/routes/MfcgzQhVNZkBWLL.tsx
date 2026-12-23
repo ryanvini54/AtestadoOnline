@@ -22,6 +22,7 @@ import {
   adminRevogarDocumento,
 } from "@/lib/admin.functions";
 import { AdminSalesCenter } from "@/components/AdminSalesCenter";
+import { AdminTeamGateway } from "@/components/AdminTeamGateway";
 import { getHospitalById, HOSPITALS } from "@/lib/hospitais";
 import { MOTIVOS_SAUDE } from "@/lib/cid-categorias";
 import { UFS, mascaraCep, mascaraCpf, mascaraTelefone } from "@/lib/funnel-utils";
@@ -119,6 +120,7 @@ function linkZapLead(lead: Lead) {
 function LeadDetailModal({
   lead,
   busy,
+  isOwner = true,
   onClose,
   onVerPdf,
   onBaixar,
@@ -131,6 +133,7 @@ function LeadDetailModal({
 }: {
   lead: Lead;
   busy: boolean;
+  isOwner?: boolean;
   onClose: () => void;
   onVerPdf: () => void;
   onBaixar: () => void;
@@ -253,7 +256,7 @@ function LeadDetailModal({
               WhatsApp
             </a>
           ) : null}
-          {lead.recuperacaoConsentida ? (
+          {isOwner && lead.recuperacaoConsentida ? (
             <button
               type="button"
               onClick={onRevogarConsentimento}
@@ -262,7 +265,7 @@ function LeadDetailModal({
               Revogar autorização
             </button>
           ) : null}
-          {lead.status !== "pago" && lead.status !== "entregue" ? (
+          {isOwner && lead.status !== "pago" && lead.status !== "entregue" ? (
             <button
               type="button"
               disabled={busy}
@@ -272,7 +275,7 @@ function LeadDetailModal({
               Marcar pago
             </button>
           ) : null}
-          {lead.status !== "entregue" ? (
+          {isOwner && lead.status !== "entregue" ? (
             <button
               type="button"
               disabled={busy}
@@ -282,7 +285,7 @@ function LeadDetailModal({
               Marcar entregue
             </button>
           ) : null}
-          {lead.status !== "cancelado" ? (
+          {isOwner && lead.status !== "cancelado" ? (
             <button
               type="button"
               disabled={busy}
@@ -292,7 +295,7 @@ function LeadDetailModal({
               Cancelar solicitação
             </button>
           ) : null}
-          {lead.tokenValidacao && onRevogarDocumento ? (
+          {isOwner && lead.tokenValidacao && onRevogarDocumento ? (
             <button
               type="button"
               disabled={busy}
@@ -302,14 +305,16 @@ function LeadDetailModal({
               Revogar documento
             </button>
           ) : null}
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onExcluir}
-            className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-semibold text-red-700"
-          >
-            Excluir
-          </button>
+          {isOwner ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onExcluir}
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-semibold text-red-700"
+            >
+              Excluir
+            </button>
+          ) : null}
         </div>
       </div>
     </div>
@@ -337,6 +342,7 @@ function AdminPage() {
 
 function AdminDashboard() {
   const [session, setSession] = useState<string | null>(null);
+  const [loginEmail, setLoginEmail] = useState("");
   const [senha, setSenha] = useState("");
   const [erroLogin, setErroLogin] = useState("");
   const [loadingLogin, setLoadingLogin] = useState(false);
@@ -348,7 +354,17 @@ function AdminDashboard() {
     "todos" | "preview" | "pago" | "entregue" | "cancelado"
   >("todos");
   const [tab, setTab] = useState<
-    "leads" | "x1" | "financeiro" | "link" | "pagamento" | "manual" | "cid" | "vendas" | "integracoes" | "acessos"
+    | "leads"
+    | "equipe"
+    | "x1"
+    | "financeiro"
+    | "link"
+    | "pagamento"
+    | "manual"
+    | "cid"
+    | "vendas"
+    | "integracoes"
+    | "acessos"
   >("leads");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState("");
@@ -373,6 +389,16 @@ function AdminDashboard() {
         return;
       }
       setDash(data);
+      if (data.role === "vendedor") {
+        setTab((current) =>
+          current === "leads" ||
+          current === "pagamento" ||
+          current === "link" ||
+          current === "manual"
+            ? current
+            : "leads",
+        );
+      }
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Erro ao carregar painel";
       if (msg.includes("AUTH_REQUIRED") || /sess[aã]o admin inválida/i.test(msg)) {
@@ -422,7 +448,7 @@ function AdminDashboard() {
     setLoadingLogin(true);
     setErroLogin("");
     try {
-      const r = await adminLogin({ data: { senha } });
+      const r = await adminLogin({ data: { email: loginEmail.trim(), senha } });
       if (!r.success) {
         setErroLogin(r.message);
         return;
@@ -575,6 +601,16 @@ function AdminDashboard() {
             Clientes, faturamento, triagem e entrega de PDF.
           </p>
           <label className="mt-6 block text-sm font-medium text-slate-700">
+            E-mail (para vendedores)
+            <input
+              type="email"
+              value={loginEmail}
+              onChange={(e) => setLoginEmail(e.target.value)}
+              className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-slate-900 outline-none focus:ring-2 focus:ring-[#00995D]/30"
+              placeholder="Deixe vazio se for administrador"
+            />
+          </label>
+          <label className="mt-4 block text-sm font-medium text-slate-700">
             Senha
             <input
               type="password"
@@ -598,6 +634,8 @@ function AdminDashboard() {
     );
   }
 
+  const isOwner = !dash || !dash.success || dash.role !== "vendedor";
+  const currentUser = dash && dash.success ? dash.user : null;
   const stats = dash && "stats" in dash && dash.success ? dash.stats : null;
   const charts = dash && "charts" in dash && dash.success ? dash.charts : null;
   const alertas = dash && "alertas" in dash && dash.success ? dash.alertas : [];
@@ -610,23 +648,33 @@ function AdminDashboard() {
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-4">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-400">
-              Meu Atestado
+              Meu Atestado {isOwner ? "" : "· Área do vendedor"}
             </p>
-            <h1 className="text-lg font-bold">Painel operacional</h1>
+            <h1 className="text-lg font-bold">
+              {isOwner ? "Painel operacional" : `Olá, ${currentUser?.nome || "Vendedor"}`}
+            </h1>
+            {!isOwner && currentUser ? (
+              <p className="text-xs text-slate-500">
+                {currentUser.email}
+                {currentUser.comissaoPct > 0 ? ` · Comissão ${currentUser.comissaoPct}%` : ""}
+              </p>
+            ) : null}
           </div>
           <div className="flex items-center gap-2">
-            <a
-              href={
-                typeof window !== "undefined" && window.location.hostname === "localhost"
-                  ? "http://localhost:8082/"
-                  : (import.meta.env.VITE_CRM_URL || "/crm")
-              }
-              target="_blank"
-              rel="noreferrer"
-              className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-100"
-            >
-              Abrir CRM ↗
-            </a>
+            {isOwner ? (
+              <a
+                href={
+                  typeof window !== "undefined" && window.location.hostname === "localhost"
+                    ? "http://localhost:8082/"
+                    : (import.meta.env.VITE_CRM_URL || "/crm")
+                }
+                target="_blank"
+                rel="noreferrer"
+                className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-100"
+              >
+                Abrir CRM ↗
+              </a>
+            ) : null}
             <button
               type="button"
               onClick={() => session && carregar(session)}
@@ -652,7 +700,7 @@ function AdminDashboard() {
           </div>
         ) : null}
 
-        {dash && "durableStorage" in dash && dash.durableStorage === false ? (
+        {isOwner && dash && "durableStorage" in dash && dash.durableStorage === false ? (
           <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             <strong>Atenção:</strong> Redis ainda não foi detectado neste deploy.
             <p className="mt-1 text-xs leading-relaxed">
@@ -677,40 +725,79 @@ function AdminDashboard() {
           </div>
         ) : null}
 
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-8">
-          {[
-            { l: "Solicitações", v: stats?.totalPreviews ?? "—", sub: `${stats?.previewsHoje ?? 0} hoje` },
-            { l: "Pendentes", v: stats?.pendentes ?? "—", sub: `${stats?.pagamentosPendentes ?? 0} Pix pend.` },
-            { l: "Pagos", v: stats?.pagos ?? "—", sub: `${stats?.conversaoPct ?? 0}% conv.` },
-            { l: "Concluídos", v: stats?.concluidos ?? "—", sub: "PDF entregue" },
-            { l: "Cancelados", v: stats?.cancelados ?? 0, sub: `${stats?.pagamentosFalhos ?? 0} Pix exp./falha` },
-            {
-              l: "Sessões",
-              v: stats?.sessoesRastreadas ?? "—",
-              sub: `${stats?.sessoesInativas ?? 0} inativas >30m`,
-            },
-            {
-              l: "Faturamento",
-              v: stats ? formatarPreco(stats.faturamentoBruto) : "—",
-              sub: stats ? `hoje ${formatarPreco(stats.faturamentoHoje)}` : "",
-            },
-            {
-              l: "Ticket médio",
-              v: stats ? formatarPreco(stats.ticketMedio) : "—",
-              sub: `${stats?.pedidosPixPagos ?? 0} Pix pagos`,
-            },
-          ].map((c) => (
-            <div key={c.l} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                {c.l}
-              </p>
-              <p className="mt-1 text-2xl font-bold tabular-nums tracking-tight">
-                {loadingDash ? "…" : c.v}
-              </p>
-              {c.sub ? <p className="mt-0.5 text-xs text-slate-500">{c.sub}</p> : null}
-            </div>
-          ))}
-        </div>
+        {isOwner ? (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-8">
+            {[
+              { l: "Solicitações", v: stats?.totalPreviews ?? "—", sub: `${stats?.previewsHoje ?? 0} hoje` },
+              { l: "Pendentes", v: stats?.pendentes ?? "—", sub: `${stats?.pagamentosPendentes ?? 0} Pix pend.` },
+              { l: "Pagos", v: stats?.pagos ?? "—", sub: `${stats?.conversaoPct ?? 0}% conv.` },
+              { l: "Concluídos", v: stats?.concluidos ?? "—", sub: "PDF entregue" },
+              { l: "Cancelados", v: stats?.cancelados ?? 0, sub: `${stats?.pagamentosFalhos ?? 0} Pix exp./falha` },
+              {
+                l: "Sessões",
+                v: stats?.sessoesRastreadas ?? "—",
+                sub: `${stats?.sessoesInativas ?? 0} inativas >30m`,
+              },
+              {
+                l: "Faturamento",
+                v: stats ? formatarPreco(stats.faturamentoBruto) : "—",
+                sub: stats ? `hoje ${formatarPreco(stats.faturamentoHoje)}` : "",
+              },
+              {
+                l: "Ticket médio",
+                v: stats ? formatarPreco(stats.ticketMedio) : "—",
+                sub: `${stats?.pedidosPixPagos ?? 0} Pix pagos`,
+              },
+            ].map((c) => (
+              <div key={c.l} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                  {c.l}
+                </p>
+                <p className="mt-1 text-2xl font-bold tabular-nums tracking-tight">
+                  {loadingDash ? "…" : c.v}
+                </p>
+                {c.sub ? <p className="mt-0.5 text-xs text-slate-500">{c.sub}</p> : null}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+            {[
+              { l: "Meus clientes", v: stats?.totalPreviews ?? "—", sub: `${stats?.previewsHoje ?? 0} hoje` },
+              { l: "Vendas pagas", v: stats?.pagos ?? "—", sub: `${stats?.conversaoPct ?? 0}% conv.` },
+              {
+                l: "Faturamento pago",
+                v: stats ? formatarPreco(stats.faturamentoBruto) : "—",
+                sub: stats ? `hoje ${formatarPreco(stats.faturamentoHoje)}` : "",
+              },
+              {
+                l: "Pendentes",
+                v: (stats?.pendentes ?? 0) + (stats?.pagamentosPendentes ?? 0),
+                sub: `${stats?.pagamentosPendentes ?? 0} Pix aguard.`,
+              },
+              {
+                l: "Minha comissão",
+                v: stats ? formatarPreco(stats.comissaoValor ?? 0) : "—",
+                sub: `${currentUser?.comissaoPct ?? 0}% sobre pagos`,
+              },
+              {
+                l: "Links pagos",
+                v: stats ? `${stats.linksPagos ?? 0}/${stats.linksGerados ?? 0}` : "—",
+                sub: stats ? `Ticket ${formatarPreco(stats.ticketMedio)}` : "",
+              },
+            ].map((c) => (
+              <div key={c.l} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                  {c.l}
+                </p>
+                <p className="mt-1 text-2xl font-bold tabular-nums tracking-tight">
+                  {loadingDash ? "…" : c.v}
+                </p>
+                {c.sub ? <p className="mt-0.5 text-xs text-slate-500">{c.sub}</p> : null}
+              </div>
+            ))}
+          </div>
+        )}
 
         {charts ? (
           <div className="mt-4 grid gap-4 lg:grid-cols-2">
@@ -836,7 +923,7 @@ function AdminDashboard() {
           </div>
         ) : null}
 
-        {dash && dash.success ? (
+        {isOwner && dash && dash.success ? (
           <div className="mt-4 grid gap-4 lg:grid-cols-2">
             <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
               <h2 className="text-sm font-bold text-slate-900">Alertas operacionais</h2>
@@ -888,19 +975,26 @@ function AdminDashboard() {
         ) : null}
 
         <div className="mt-6 flex flex-wrap items-center gap-2">
-          {(
-            [
-              ["leads", `Clientes (${leads.length})`],
-              ["x1", "Vendas X1"],
-              ["financeiro", "Financeiro"],
-              ["link", "Link cliente"],
-              ["pagamento", "Link pagar"],
-              ["manual", "Criar manual"],
-              ["cid", "Classificação CID"],
-              ["vendas", "Central de Vendas X1"],
-              ["integracoes", "Integrações & WhatsApp"],
-              ["acessos", `Triagem (${stats?.totalAcessos ?? 0})`],
-            ] as const
+          {(isOwner
+            ? ([
+                ["leads", `Clientes (${leads.length})`],
+                ["equipe", "Equipe / Acessos"],
+                ["x1", "Vendas X1"],
+                ["financeiro", "Financeiro"],
+                ["link", "Link cliente"],
+                ["pagamento", "Link pagar"],
+                ["manual", "Criar manual"],
+                ["cid", "Classificação CID"],
+                ["vendas", "Central de Vendas X1"],
+                ["integracoes", "Integrações & WhatsApp"],
+                ["acessos", `Triagem (${stats?.totalAcessos ?? 0})`],
+              ] as const)
+            : ([
+                ["leads", `Meus clientes (${leads.length})`],
+                ["pagamento", "Link pagar"],
+                ["link", "Link cliente"],
+                ["manual", "Criar manual"],
+              ] as const)
           ).map(([id, label]) => (
             <button
               key={id}
@@ -917,17 +1011,25 @@ function AdminDashboard() {
 
         {tab === "link" && session ? <FormularioLinkCliente session={session} /> : null}
 
-        {tab === "pagamento" && session ? <FormularioLinkPagamento session={session} /> : null}
+        {tab === "pagamento" && session ? (
+          <FormularioLinkPagamento session={session} isOwner={isOwner} />
+        ) : null}
 
-        {tab === "cid" && session ? <AdminCidManager session={session} /> : null}
+        {isOwner && tab === "equipe" && session ? <AdminTeamGateway session={session} /> : null}
 
-        {tab === "vendas" && session ? <AdminSalesCenter session={session} /> : null}
+        {isOwner && tab === "cid" && session ? <AdminCidManager session={session} /> : null}
 
-        {tab === "x1" && session ? <AdminX1SalesManager session={session} /> : null}
+        {isOwner && tab === "vendas" && session ? <AdminSalesCenter session={session} /> : null}
 
-        {tab === "financeiro" && session ? <AdminFinancialDashboard session={session} /> : null}
+        {isOwner && tab === "x1" && session ? <AdminX1SalesManager session={session} /> : null}
 
-        {tab === "integracoes" && session ? <AdminIntegrationsHealth session={session} /> : null}
+        {isOwner && tab === "financeiro" && session ? (
+          <AdminFinancialDashboard session={session} />
+        ) : null}
+
+        {isOwner && tab === "integracoes" && session ? (
+          <AdminIntegrationsHealth session={session} />
+        ) : null}
 
         {tab === "manual" && session ? (
           <FormularioManual
@@ -1004,6 +1106,11 @@ function AdminDashboard() {
                             <td className="px-3 py-3">
                               <div className="font-semibold text-slate-900">{s.paciente}</div>
                               <div className="text-xs text-slate-500">{s.cpfMascarado}</div>
+                              {isOwner && s.criadoPorId && s.criadoPorId !== "owner" ? (
+                                <span className="mt-0.5 inline-flex rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                                  Vendedor: {s.criadoPorNome}
+                                </span>
+                              ) : null}
                             </td>
                             <td className="px-3 py-3 text-slate-700">
                               <div>{s.hospitalNome}</div>
@@ -1057,14 +1164,16 @@ function AdminDashboard() {
                                     Zap
                                   </a>
                                 ) : null}
-                                <button
-                                  type="button"
-                                  disabled={busyId === s.id}
-                                  onClick={() => excluirLead(s.id, s.paciente)}
-                                  className="rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100 disabled:opacity-40"
-                                >
-                                  Excluir
-                                </button>
+                                {isOwner ? (
+                                  <button
+                                    type="button"
+                                    disabled={busyId === s.id}
+                                    onClick={() => excluirLead(s.id, s.paciente)}
+                                    className="rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100 disabled:opacity-40"
+                                  >
+                                    Excluir
+                                  </button>
+                                ) : null}
                               </div>
                             </td>
                           </tr>
@@ -1080,6 +1189,7 @@ function AdminDashboard() {
               <LeadDetailModal
                 lead={leadModal}
                 busy={busyId === leadModal.id}
+                isOwner={isOwner}
                 onClose={() => setLeadModal(null)}
                 onVerPdf={() => abrirPdfViewer(leadModal.id)}
                 onBaixar={() => baixarPdfFinal(leadModal.id)}
@@ -1623,6 +1733,7 @@ type LinkPagamentoResumo = {
   whatsapp?: string;
   paymentStatus: "pending" | "paid";
   paidAt?: string;
+  criadoPorNome?: string;
 };
 
 const LINK_PAGAMENTO_INICIAL = {
@@ -1648,7 +1759,13 @@ function whatsappLinkX1(whatsapp: string, nome: string, url: string, amount: num
   return `https://wa.me/${digits}?text=${encodeURIComponent(texto)}`;
 }
 
-function FormularioLinkPagamento({ session }: { session: string }) {
+function FormularioLinkPagamento({
+  session,
+  isOwner = true,
+}: {
+  session: string;
+  isOwner?: boolean;
+}) {
   const [form, setForm] = useState(LINK_PAGAMENTO_INICIAL);
   const [lista, setLista] = useState<LinkPagamentoResumo[]>([]);
   const [linkPronto, setLinkPronto] = useState<LinkPagamentoResumo | null>(null);
@@ -1965,6 +2082,7 @@ function FormularioLinkPagamento({ session }: { session: string }) {
                   </div>
                   <p className="mt-0.5 text-xs text-slate-500">
                     {item.days}d · {formatarPreco(item.amount)} · Cyberhub · /pagar/{item.code}
+                    {isOwner && item.criadoPorNome ? ` · por ${item.criadoPorNome}` : ""}
                   </p>
                 </div>
                 <button

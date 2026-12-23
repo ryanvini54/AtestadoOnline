@@ -18,6 +18,9 @@ export type PixLinkRecord = {
   qrImage?: string | null;
   pixGeneratedAt?: string;
   paidAt?: string;
+  criadoPorId?: string;
+  criadoPorNome?: string;
+  criadoPorEmail?: string;
 };
 
 export type PublicPixLink = {

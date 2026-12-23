@@ -43,6 +43,9 @@ export type PagamentoRegistro = {
   pixLinkCode?: string;
   pacote3Creditos?: number;
   analyticsConsent?: boolean;
+  criadoPorId?: string;
+  criadoPorNome?: string;
+  criadoPorEmail?: string;
 };
 
 type StoreShape = {

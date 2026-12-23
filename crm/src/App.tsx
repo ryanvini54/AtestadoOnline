@@ -2284,6 +2284,64 @@ export function App() {
                     </CrmCard>
                   </div>
                 )}
+
+                <CrmCard>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
+                    <div>
+                      <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>
+                        Webhooks Oficiais Prontos (Plug &amp; Play)
+                      </h3>
+                      <p style={{ margin: "4px 0 0", fontSize: 12.5, color: "var(--nx-text-muted)" }}>
+                        Quando cadastrar as chaves na Vercel (Twilio BSP ou Meta Cloud), aponte o webhook para uma destas URLs:
+                      </p>
+                    </div>
+                  </div>
+                  <div style={{ display: "grid", gap: 10 }}>
+                    {[
+                      {
+                        label: "Twilio WhatsApp Business (BSP Oficial — POST)",
+                        url: `${typeof window !== "undefined" ? window.location.origin : "https://www.meuatestado.co"}/api/v1/crm/webhooks/whatsapp-twilio`,
+                      },
+                      {
+                        label: "Meta WhatsApp Cloud API (Direto — GET/POST)",
+                        url: `${typeof window !== "undefined" ? window.location.origin : "https://www.meuatestado.co"}/api/v1/crm/whatsapp/webhook`,
+                      },
+                    ].map((wh) => (
+                      <div
+                        key={wh.url}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: 10,
+                          flexWrap: "wrap",
+                          padding: "10px 12px",
+                          borderRadius: 10,
+                          background: "rgba(15, 23, 42, 0.65)",
+                          border: "1px solid var(--nx-border)",
+                        }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: 12, fontWeight: 600, color: "var(--nx-text-secondary)" }}>
+                            {wh.label}
+                          </div>
+                          <code style={{ fontSize: 12, color: "var(--nx-mint)", wordBreak: "break-all" }}>
+                            {wh.url}
+                          </code>
+                        </div>
+                        <CrmButton
+                          type="button"
+                          onClick={async () => {
+                            await navigator.clipboard.writeText(wh.url);
+                            notify("ok", "URL do webhook copiada!");
+                          }}
+                        >
+                          <Copy size={13} /> Copiar URL
+                        </CrmButton>
+                      </div>
+                    ))}
+                  </div>
+                </CrmCard>
               </div>
             )}
 

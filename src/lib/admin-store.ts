@@ -71,6 +71,10 @@ export type SolicitacaoAdmin = {
   ultimaEtapaEm?: string;
   recuperacaoConsentidaEm?: string;
   analyticsSessionHash?: string;
+  /** Identificação do vendedor/sub-admin que gerou este registro (ausente = site/admin principal). */
+  criadoPorId?: string;
+  criadoPorNome?: string;
+  criadoPorEmail?: string;
 };
 
 export type AcessoAdmin = {
@@ -317,6 +321,9 @@ export async function salvarSolicitacao(
         entregueEm: dados.entregueEm ?? prev.entregueEm,
         ultimaEtapa: dados.ultimaEtapa ?? prev.ultimaEtapa ?? "8",
         ultimaEtapaEm: agora,
+        criadoPorId: dados.criadoPorId ?? prev.criadoPorId,
+        criadoPorNome: dados.criadoPorNome ?? prev.criadoPorNome,
+        criadoPorEmail: dados.criadoPorEmail ?? prev.criadoPorEmail,
       };
       store.solicitacoes.splice(idxIncompleto, 1);
       store.solicitacoes.unshift(registro);
@@ -351,6 +358,9 @@ export async function salvarSolicitacao(
     entregueEm: dados.entregueEm,
     ultimaEtapa: dados.ultimaEtapa ?? (completo ? "8" : "3"),
     ultimaEtapaEm: agora,
+    criadoPorId: dados.criadoPorId,
+    criadoPorNome: dados.criadoPorNome,
+    criadoPorEmail: dados.criadoPorEmail,
   };
   store.solicitacoes.unshift(registro);
   if (store.solicitacoes.length > MAX_SOLICITACOES) store.solicitacoes.length = MAX_SOLICITACOES;
@@ -550,29 +560,81 @@ function sign(body: string) {
   return createHmac("sha256", secret).update(body).digest("base64url");
 }
 
+export type AdminSessionRole = "owner" | "vendedor";
+
+export type DecodedAdminSession = {
+  role: AdminSessionRole;
+  uid: string;
+  tv?: number;
+  exp: number;
+};
+
 export function criarSessaoAdmin(): string {
   if (!adminAuthConfigured()) {
     throw new Error("Autenticação administrativa não configurada.");
   }
-  const body = b64url(JSON.stringify({ exp: Date.now() + 7 * 24 * 60 * 60 * 1000 }));
+  const body = b64url(
+    JSON.stringify({
+      exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+      role: "owner" as const,
+      uid: "owner",
+    }),
+  );
   return `${body}.${sign(body)}`;
 }
 
-export function validarSessaoAdmin(token: string | undefined | null): boolean {
-  if (!token || !adminAuthConfigured()) return false;
+export function criarSessaoSubAdmin(user: { id: string; tokenVersion: number }): string {
+  const secret = sessionSecret();
+  if (!secret) {
+    throw new Error("Autenticação administrativa não configurada.");
+  }
+  const body = b64url(
+    JSON.stringify({
+      exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+      role: "vendedor" as const,
+      uid: user.id,
+      tv: user.tokenVersion,
+    }),
+  );
+  return `${body}.${sign(body)}`;
+}
+
+export function decodificarSessaoAdmin(token: string | undefined | null): DecodedAdminSession | null {
+  if (!token || !sessionSecret()) return null;
   const i = token.lastIndexOf(".");
-  if (i <= 0) return false;
+  if (i <= 0) return null;
   const body = token.slice(0, i);
   const sig = token.slice(i + 1);
   const expected = Buffer.from(sign(body));
   const got = Buffer.from(sig);
-  if (expected.length !== got.length || !timingSafeEqual(expected, got)) return false;
+  if (expected.length !== got.length || !timingSafeEqual(expected, got)) return null;
   try {
-    const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as { exp: number };
-    return typeof payload.exp === "number" && payload.exp > Date.now();
+    const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as {
+      exp?: number;
+      role?: string;
+      uid?: string;
+      tv?: number;
+    };
+    if (typeof payload.exp !== "number" || payload.exp <= Date.now()) return null;
+    if (payload.role === "vendedor") {
+      if (typeof payload.uid !== "string" || !payload.uid) return null;
+      return {
+        role: "vendedor",
+        uid: payload.uid,
+        tv: typeof payload.tv === "number" ? payload.tv : 0,
+        exp: payload.exp,
+      };
+    }
+    return { role: "owner", uid: "owner", exp: payload.exp };
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function validarSessaoAdmin(token: string | undefined | null): boolean {
+  if (!adminAuthConfigured()) return false;
+  const decoded = decodificarSessaoAdmin(token);
+  return decoded !== null && decoded.role === "owner";
 }
 
 export function verificarSenhaAdmin(senha: string): boolean {

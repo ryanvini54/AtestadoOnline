@@ -4,6 +4,7 @@ import {
   Link,
   createRootRouteWithContext,
   useRouter,
+  useRouterState,
   HeadContent,
   Scripts,
 } from "@tanstack/react-router";
@@ -128,12 +129,17 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const isInternalApp =
+    pathname === "/crm" ||
+    pathname.startsWith("/crm/") ||
+    pathname.startsWith("/MfcgzQhVNZkBWLL");
   return (
     <QueryClientProvider client={queryClient}>
-      <TrackingPixels />
+      {!isInternalApp && <TrackingPixels />}
       <Outlet />
-      <WhatsAppFloatingButton />
-      <AnalyticsConsentPrompt />
+      {!isInternalApp && <WhatsAppFloatingButton />}
+      {!isInternalApp && <AnalyticsConsentPrompt />}
     </QueryClientProvider>
   );
 }

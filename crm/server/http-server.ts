@@ -713,7 +713,10 @@ export async function handleCrmHttpRequest(req: IncomingMessage, res: ServerResp
         contentMd: string;
         isApproved?: boolean;
       }>(await readRawBody(req));
-      const article = await upsertKbArticle(body, session.user.id);
+      const article = await upsertKbArticle(
+        { ...body, isApproved: body.isApproved ?? true },
+        session.user.id,
+      );
       return sendJson(res, 200, { article });
     }
 

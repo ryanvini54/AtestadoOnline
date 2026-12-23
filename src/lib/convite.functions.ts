@@ -12,7 +12,7 @@ import {
   normalizarSlug,
   salvarConviteSlug,
 } from "./convite-store.ts";
-import { validarSessaoAdmin } from "./admin-store.ts";
+import { resolverAtorSessao } from "./admin-users-store.ts";
 
 const conviteFields = z.object({
   hospitalId: z.string().optional(),
@@ -37,10 +37,14 @@ export const adminSalvarConvite = createServerFn({ method: "POST" })
       .parse(d),
   )
   .handler(async ({ data }) => {
-    if (!validarSessaoAdmin(data.session)) {
+    const actor = await resolverAtorSessao(data.session);
+    if (!actor) {
       return { success: false as const, message: "Sessão admin inválida ou expirada" };
     }
-    const r = await salvarConviteSlug(data.slug, data.convite as ConviteCliente);
+    const r = await salvarConviteSlug(data.slug, data.convite as ConviteCliente, {
+      criadoPorId: actor.role === "vendedor" ? actor.userId : "owner",
+      criadoPorNome: actor.nome,
+    });
     if (!r.success) return r;
     const slug = r.record.slug;
     return {
@@ -54,10 +58,15 @@ export const adminSalvarConvite = createServerFn({ method: "POST" })
 export const adminListarConvites = createServerFn({ method: "POST" })
   .validator((d: unknown) => z.object({ session: z.string().min(1) }).parse(d))
   .handler(async ({ data }) => {
-    if (!validarSessaoAdmin(data.session)) {
+    const actor = await resolverAtorSessao(data.session);
+    if (!actor) {
       return { success: false as const, message: "Sessão admin inválida ou expirada" };
     }
-    const items = await listarConvites(80);
+    const todos = await listarConvites(200);
+    const items =
+      actor.role === "vendedor"
+        ? todos.filter((it) => it.criadoPorId === actor.userId).slice(0, 80)
+        : todos.slice(0, 80);
     return { success: true as const, items };
   });
 
