@@ -28,7 +28,7 @@ import { clientMeta } from "./request-meta.ts";
 import { CID_REGEX, normalizarCid } from "./cid-opcoes.ts";
 import { textoDoencaNoAtestado } from "./cid-categorias.ts";
 import { medicoParaHospital, formatarCrmMedico } from "./medico-atestado.ts";
-import { revogarDocumento, salvarValidacao } from "./validacao-store.ts";
+import { buscarValidacao, revogarDocumento, salvarValidacao } from "./validacao-store.ts";
 import { addDiasIso } from "./funnel-utils.ts";
 import { formatarPreco, precoPorDias } from "./precos-atestado.ts";
 import { hasDurableRedis, redisEnvDebug } from "./redis.ts";
@@ -985,6 +985,28 @@ export const adminCriarManual = createServerFn({ method: "POST" })
       pdf: bytesToDataUrl(bytes),
       filename,
       formato: data.gerarComMarcaDagua ? ("png_previa" as const) : ("pdf" as const),
+    };
+  });
+
+export const adminObterCodigoValidacao = createServerFn({ method: "POST" })
+  .validator((d: unknown) =>
+    z.object({ session: z.string().min(1), id: z.string().min(1) }).parse(d),
+  )
+  .handler(async ({ data }) => {
+    const actor = await resolverAtorSessao(data.session);
+    if (!actor) {
+      throw new Error("AUTH_REQUIRED: Sessão admin inválida ou expirada");
+    }
+    const lead = await buscarSolicitacao(data.id);
+    if (!lead || !lead.tokenValidacao) return { success: false as const, documentCode: "" };
+    if (actor.role === "vendedor" && lead.criadoPorId !== actor.userId) {
+      return { success: false as const, documentCode: "" };
+    }
+    const rec = await buscarValidacao(lead.tokenValidacao);
+    if (!rec) return { success: false as const, documentCode: "" };
+    return {
+      success: true as const,
+      documentCode: rec.documentCode || "",
     };
   });
 

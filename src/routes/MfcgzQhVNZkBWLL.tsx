@@ -19,6 +19,7 @@ import {
   adminListarNotificacoesPix,
   adminLogin,
   adminMarcarStatus,
+  adminObterCodigoValidacao,
   adminRevogarConsentimento,
   adminRevogarDocumento,
 } from "@/lib/admin.functions";
@@ -173,6 +174,7 @@ function linkZapLead(lead: Lead) {
 
 function LeadDetailModal({
   lead,
+  session,
   busy,
   isOwner = true,
   onClose,
@@ -186,6 +188,7 @@ function LeadDetailModal({
   onRevogarConsentimento,
 }: {
   lead: Lead;
+  session: string;
   busy: boolean;
   isOwner?: boolean;
   onClose: () => void;
@@ -199,6 +202,40 @@ function LeadDetailModal({
   onRevogarConsentimento: () => void;
 }) {
   const zap = linkZapLead(lead);
+  const [docCode, setDocCode] = useState("");
+  const [copiadoVal, setCopiadoVal] = useState<"" | "code" | "link">("");
+
+  useEffect(() => {
+    let active = true;
+    setDocCode("");
+    if (!lead.tokenValidacao) return;
+    adminObterCodigoValidacao({ data: { session, id: lead.id } })
+      .then((res) => {
+        if (active && res.success && res.documentCode) {
+          setDocCode(res.documentCode);
+        }
+      })
+      .catch(() => {
+        /* silencioso */
+      });
+    return () => {
+      active = false;
+    };
+  }, [lead.id, lead.tokenValidacao, session]);
+
+  const verifyUrl =
+    lead.validacaoUrl ||
+    (lead.tokenValidacao ? `https://www.meuatestado.co/validar/${lead.tokenValidacao}` : "");
+
+  async function copiarValor(valor: string, kind: "code" | "link") {
+    try {
+      await navigator.clipboard.writeText(valor);
+      setCopiadoVal(kind);
+      window.setTimeout(() => setCopiadoVal(""), 2000);
+    } catch {
+      /* ignore */
+    }
+  }
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -280,6 +317,49 @@ function LeadDetailModal({
             label="Contato de recuperação"
             valor={lead.recuperacaoConsentida ? "Autorizado" : "Não autorizado"}
           />
+          {lead.tokenValidacao ? (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 sm:col-span-2">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-[#007A4A]">
+                Verificação do documento
+              </p>
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <span className="text-slate-500">Código: </span>
+                  <code className="font-mono font-bold text-slate-900">
+                    {docCode || "Consultando…"}
+                  </code>
+                </div>
+                {docCode ? (
+                  <button
+                    type="button"
+                    onClick={() => void copiarValor(docCode, "code")}
+                    className="rounded-md border border-emerald-300 bg-white px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                  >
+                    {copiadoVal === "code" ? "Copiado!" : "Copiar código"}
+                  </button>
+                ) : null}
+              </div>
+              {verifyUrl ? (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <a
+                    href={verifyUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded-md bg-[#007A4A] px-2.5 py-1 text-[11px] font-semibold text-white hover:opacity-90"
+                  >
+                    Abrir verificação ↗
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => void copiarValor(verifyUrl, "link")}
+                    className="rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                  >
+                    {copiadoVal === "link" ? "Link copiado!" : "Copiar link QR"}
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           <CampoModal label="ID" valor={lead.id} mono />
         </div>
 
@@ -1659,6 +1739,7 @@ function AdminDashboard() {
             {leadModal ? (
               <LeadDetailModal
                 lead={leadModal}
+                session={session!}
                 busy={busyId === leadModal.id}
                 isOwner={isOwner}
                 onClose={() => setLeadModal(null)}
