@@ -1,13 +1,28 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { loginAdmin } from "../src/lib/admin-auth.ts";
-import { validarSessaoAdmin } from "../src/lib/admin-store.ts";
+import {
+  calcularResumoGatewayEquipe,
+  sanitizarRankingVendedores,
+} from "../src/lib/admin-gateway-calc.ts";
+import {
+  dateKeyBrazil,
+  isInAdminPeriod,
+  isTodayBrazil,
+  shiftDateKey,
+} from "../src/lib/admin-period.ts";
+import { salvarSolicitacao, validarSessaoAdmin } from "../src/lib/admin-store.ts";
 import {
   atualizarAdminUser,
   criarAdminUser,
   resetAdminUsersForTests,
   resolverAtorSessao,
 } from "../src/lib/admin-users-store.ts";
+import { salvarLinkPagamento } from "../src/lib/link-pagamento-store.ts";
+import { salvarPagamento } from "../src/lib/pagamento-store.ts";
 
 describe("Admin Team / Sub-admin Gateway", () => {
   const prevEnv = {
@@ -102,5 +117,262 @@ describe("Admin Team / Sub-admin Gateway", () => {
 
     const login3 = await loginAdmin("NovaSenha2026", "127.0.0.14", "joao@teste.com");
     assert.equal(login3.success, true);
+  });
+
+  it("filtra períodos corretamente no fuso de Brasília (America/Sao_Paulo)", () => {
+    // 2026-12-28T01:30:00Z = 2026-12-27 22:30 BRT (ainda ontem em Brasília)
+    const now = new Date("2026-12-28T15:00:00Z"); // 12:00 BRT de 2026-12-28
+    assert.equal(dateKeyBrazil(now), "2026-12-28");
+    assert.equal(dateKeyBrazil("2026-12-28T01:30:00Z"), "2026-12-27");
+    assert.equal(shiftDateKey("2026-12-28", -6), "2026-12-22");
+
+    assert.equal(isTodayBrazil("2026-12-28T03:00:00Z", now), true); // 00:00 BRT hoje
+    assert.equal(isTodayBrazil("2026-12-28T02:59:59Z", now), false); // 23:59 BRT ontem
+
+    assert.equal(isInAdminPeriod("2026-12-28T01:30:00Z", "today", now), false);
+    assert.equal(isInAdminPeriod("2026-12-28T01:30:00Z", "yesterday", now), true);
+    assert.equal(isInAdminPeriod("2026-12-22T12:00:00Z", "7d", now), true);
+    assert.equal(isInAdminPeriod("2026-12-21T12:00:00Z", "7d", now), false);
+    assert.equal(isInAdminPeriod("2026-11-29T12:00:00Z", "30d", now), true);
+    assert.equal(isInAdminPeriod("2026-11-28T12:00:00Z", "30d", now), false);
+    assert.equal(isInAdminPeriod("2020-01-01T00:00:00Z", "all", now), true);
+  });
+
+  it("contabiliza apenas Pix confirmado (sem duplicar links e sem somar manuais) e calcula ranking/comissão", async () => {
+    const origCwd = process.cwd();
+    const tmpDir = mkdtempSync(join(tmpdir(), "meuatestado-gateway-test-"));
+    const g = globalThis as Record<string, unknown>;
+    const prevPag = g.__meuatestadoPagamentos;
+    const prevAdmin = g.__meuatestadoAdmin;
+
+    try {
+      process.chdir(tmpDir);
+      delete g.__meuatestadoPagamentos;
+      delete g.__meuatestadoAdmin;
+      resetAdminUsersForTests([]);
+
+      const anaRes = await criarAdminUser({
+        nome: "Ana Top",
+        email: "ana@teste.com",
+        senha: "SenhaAna123",
+        comissaoPct: 20,
+      });
+      const brunoRes = await criarAdminUser({
+        nome: "Bruno Seller",
+        email: "bruno@teste.com",
+        senha: "SenhaBruno123",
+        comissaoPct: 10,
+      });
+      assert.equal(anaRes.success && brunoRes.success, true);
+      if (!anaRes.success || !brunoRes.success) throw new Error("Falhou setup vendedores");
+
+      const nowIso = new Date().toISOString();
+
+      // 1) Ana: 1 Pix pago HOJE via link compartilhado (R$ 50,00) — NÃO pode contar 2x
+      await salvarLinkPagamento({
+        code: "LINKANA1",
+        createdAt: nowIso,
+        name: "Cliente Ana",
+        cpf: "11111111111",
+        uf: "SP",
+        days: 2,
+        amount: 50,
+        paymentStatus: "paid",
+        orderId: "ord_ana_1",
+        transactionId: "txn_ana_1",
+        paidAt: nowIso,
+        criadoPorId: anaRes.user.id,
+        criadoPorNome: anaRes.user.nome,
+        criadoPorEmail: anaRes.user.email,
+      });
+      await salvarPagamento({
+        orderId: "ord_ana_1",
+        transactionId: "txn_ana_1",
+        status: "paid",
+        amount: 50,
+        amountCents: 5000,
+        feeAmount: 0,
+        netAmount: 50,
+        emv: "000201",
+        createdAt: nowIso,
+        createdAtUtc: "2026-12-28 12:00:00",
+        paidAt: nowIso,
+        paidAtUtc: "2026-12-28 12:00:00",
+        customer: {
+          name: "Cliente Ana",
+          email: "cli@teste.com",
+          phone: "11999999999",
+          document: "11111111111",
+        },
+        tracking: {
+          src: null,
+          sck: null,
+          utm_source: null,
+          utm_campaign: null,
+          utm_medium: null,
+          utm_content: null,
+          utm_term: null,
+        },
+        products: [],
+        pixLinkCode: "LINKANA1",
+        criadoPorId: anaRes.user.id,
+        criadoPorNome: anaRes.user.nome,
+        criadoPorEmail: anaRes.user.email,
+      });
+
+      // 2) Ana: 1 manual "preview" AND 1 manual legado "pago" — NENHUM pode somar no faturamento confirmado
+      await salvarSolicitacao({
+        paciente: "Manual Pendente",
+        cpf: "22222222222",
+        telefone: "11988888888",
+        email: "",
+        hospitalId: "unimed",
+        cid: "J00",
+        doenca: "Resfriado",
+        dataInicio: "2026-12-28",
+        dataFim: "2026-12-28",
+        diasAfastamento: 1,
+        tokenValidacao: "",
+        validacaoUrl: "",
+        status: "preview",
+        criadoPorId: anaRes.user.id,
+        criadoPorNome: anaRes.user.nome,
+        input: {
+          tipoAtestado: "Atestado para Trabalho",
+          cid: "J00",
+          doenca: "Resfriado",
+          dataInicio: "2026-12-28",
+          dataFim: "2026-12-28",
+          diasAfastamento: 1,
+          nome: "Manual Pendente",
+          cpf: "22222222222",
+          unidadeSelecionada: {
+            nome: "Unimed",
+            endereco: "Centro",
+            bairro: "Centro",
+            cidade: "SP",
+            uf: "SP",
+            cep: "01000000",
+            telefone: "",
+          },
+        },
+      });
+      await salvarSolicitacao({
+        paciente: "Manual Legado Pago",
+        cpf: "33333333333",
+        telefone: "11977777777",
+        email: "",
+        hospitalId: "unimed",
+        cid: "J00",
+        doenca: "Resfriado",
+        dataInicio: "2026-12-28",
+        dataFim: "2026-12-28",
+        diasAfastamento: 1,
+        tokenValidacao: "",
+        validacaoUrl: "",
+        status: "pago",
+        criadoPorId: anaRes.user.id,
+        criadoPorNome: anaRes.user.nome,
+        input: {
+          tipoAtestado: "Atestado para Trabalho",
+          cid: "J00",
+          doenca: "Resfriado",
+          dataInicio: "2026-12-28",
+          dataFim: "2026-12-28",
+          diasAfastamento: 1,
+          nome: "Manual Legado Pago",
+          cpf: "33333333333",
+          unidadeSelecionada: {
+            nome: "Unimed",
+            endereco: "Centro",
+            bairro: "Centro",
+            cidade: "SP",
+            uf: "SP",
+            cep: "01000000",
+            telefone: "",
+          },
+        },
+      });
+
+      // 3) Bruno: 1 Pix pago hoje (R$ 28,90)
+      await salvarPagamento({
+        orderId: "ord_bruno_1",
+        transactionId: "txn_bruno_1",
+        status: "paid",
+        amount: 28.9,
+        amountCents: 2890,
+        feeAmount: 0,
+        netAmount: 28.9,
+        emv: "000201",
+        createdAt: nowIso,
+        createdAtUtc: "2026-12-28 12:00:00",
+        paidAt: nowIso,
+        paidAtUtc: "2026-12-28 12:00:00",
+        customer: {
+          name: "Cliente Bruno",
+          email: "b@teste.com",
+          phone: "11966666666",
+          document: "44444444444",
+        },
+        tracking: {
+          src: null,
+          sck: null,
+          utm_source: null,
+          utm_campaign: null,
+          utm_medium: null,
+          utm_content: null,
+          utm_term: null,
+        },
+        products: [],
+        criadoPorId: brunoRes.user.id,
+        criadoPorNome: brunoRes.user.nome,
+        criadoPorEmail: brunoRes.user.email,
+      });
+
+      const resumo = await calcularResumoGatewayEquipe("today");
+      assert.equal(resumo.membros.length, 2);
+
+      // Rank #1: Ana (R$ 50,00 — sem duplicar link e sem somar manuais!)
+      const ana = resumo.membros[0]!;
+      assert.equal(ana.posicao, 1);
+      assert.equal(ana.id, anaRes.user.id);
+      assert.equal(ana.vendasPagasQtd, 1);
+      assert.equal(ana.vendasPagasTotal, 50);
+      assert.equal(ana.vendidoBrutoHoje, 50);
+      assert.equal(ana.receitaManual, 0);
+      assert.equal(ana.comissaoValor, 10); // 20% de 50
+      assert.equal(ana.comissaoHojeValor, 10);
+      assert.equal(ana.liquidoPlataforma, 40);
+      assert.equal(ana.manuaisCriadosQtd, 2);
+      assert.equal(ana.pendentesQtd, 1); // apenas o manual preview
+
+      // Rank #2: Bruno (R$ 28,90)
+      const bruno = resumo.membros[1]!;
+      assert.equal(bruno.posicao, 2);
+      assert.equal(bruno.id, brunoRes.user.id);
+      assert.equal(bruno.vendasPagasTotal, 28.9);
+      assert.equal(bruno.comissaoValor, 2.89); // 10% de 28.90
+      assert.equal(bruno.liquidoPlataforma, 26.01);
+
+      // Totais gerais
+      assert.equal(resumo.totais.totalEquipeVendido, 78.9);
+      assert.equal(resumo.totais.totalEquipeVendidoHoje, 78.9);
+      assert.equal(resumo.totais.totalEquipeComissoes, 12.89);
+      assert.equal(resumo.totais.totalGeralVendido, 78.9);
+      assert.equal(resumo.totais.totalGeralLiquido, 66.01);
+
+      // Ranking sanitizado não expõe e-mail nem PII
+      const ranking = sanitizarRankingVendedores(resumo.membros, brunoRes.user.id);
+      assert.equal("email" in ranking[0]!, false);
+      assert.equal(ranking[0]!.isCurrentUser, false);
+      assert.equal(ranking[1]!.isCurrentUser, true);
+    } finally {
+      process.chdir(origCwd);
+      if (prevPag === undefined) delete g.__meuatestadoPagamentos;
+      else g.__meuatestadoPagamentos = prevPag;
+      if (prevAdmin === undefined) delete g.__meuatestadoAdmin;
+      else g.__meuatestadoAdmin = prevAdmin;
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

@@ -1,10 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 import type {} from "@tanstack/react-start";
 import { readEnv } from "@/lib/env";
-import { marcarLinkPagamentoPago } from "@/lib/link-pagamento-store";
+import { buscarLinkPagamento, marcarLinkPagamentoPago } from "@/lib/link-pagamento-store";
 import { buscarTransacao } from "@/lib/payment-gateway";
 import { atualizarSolicitacao, marcarPagoPorCpf } from "@/lib/admin-store";
 import { emitirEventoCore } from "@/lib/integration-events";
+import { registrarNotificacaoPixAprovado } from "@/lib/payment-notification";
 import {
   acquirePagamentoConfirmationLock,
   atualizarPagamento,
@@ -142,13 +143,25 @@ export const Route = createFileRoute("/api/webhooks/pagamento")({
             const pixLinkCode =
               updated.pixLinkCode ||
               (typeof meta.pix_link_code === "string" ? meta.pix_link_code.trim() : "");
+            let vendedorNome = updated.criadoPorNome || "";
             if (pixLinkCode) {
               try {
+                if (!vendedorNome) {
+                  const linkRec = await buscarLinkPagamento(pixLinkCode);
+                  vendedorNome = linkRec?.criadoPorNome || "";
+                }
                 await marcarLinkPagamentoPago(pixLinkCode, updated.transactionId, paidAt);
               } catch (error) {
                 console.error("[webhook/pagamento] marcar link de pagamento falhou", error);
               }
             }
+
+            await registrarNotificacaoPixAprovado({
+              orderId: updated.orderId,
+              amount: updated.amount,
+              vendedorNome,
+              clienteNome: updated.customer.name,
+            });
 
             try {
               await enviarPedidoUtmify(

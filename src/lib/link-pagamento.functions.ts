@@ -24,6 +24,7 @@ import {
 } from "./pagamento-store.ts";
 import { criarTransacaoPix, buscarTransacao } from "./payment-gateway.ts";
 import { isVerifiedPaidTransaction } from "./payment-webhook-security.ts";
+import { registrarNotificacaoPixAprovado } from "./payment-notification.ts";
 import { labelDias, precoPorDias } from "./precos-atestado.ts";
 import { hasDurableRedis } from "./redis.ts";
 import { toUtmifyUtc } from "./utmify.ts";
@@ -390,6 +391,12 @@ export const consultarStatusLinkPagamento = createServerFn({ method: "POST" })
                 current =
                   (await marcarLinkPagamentoPago(current.code, current.transactionId, paidAt)) ||
                   current;
+                await registrarNotificacaoPixAprovado({
+                  orderId: current.orderId || current.code,
+                  amount: current.amount,
+                  vendedorNome: current.criadoPorNome,
+                  clienteNome: current.name,
+                });
                 try {
                   const doc = current.cpf.replace(/\D/g, "");
                   if (doc.length === 11) await marcarPagoPorCpf(doc);

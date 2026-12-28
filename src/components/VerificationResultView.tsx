@@ -1,177 +1,266 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
-import {
-  AlertTriangle,
-  Check,
-  CheckCircle2,
-  Clock,
-  Copy,
-  FileCheck2,
-  ShieldAlert,
-  ShieldCheck,
-  XCircle,
-} from "lucide-react";
+import { Check, Copy, FileCheck2, Menu, ShieldCheck } from "lucide-react";
 import type { PublicVerificationResult } from "@/lib/validacao-store";
+import "@/styles/verification-portal.css";
 
-function AssertionRow({ ok, label, detail }: { ok: boolean; label: string; detail?: string }) {
+export function QrCodeIllustration({ size = 96 }: { size?: number }) {
   return (
-    <li className="flex items-start gap-2.5 rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2 text-xs">
-      <span
-        className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full ${
-          ok ? "bg-emerald-600 text-white" : "bg-slate-300 text-slate-700"
-        }`}
-        aria-hidden
-      >
-        {ok ? <Check size={10} strokeWidth={3} /> : <span className="h-1.5 w-1.5 rounded-full bg-current" />}
-      </span>
-      <div className="min-w-0">
-        <span className="font-semibold text-slate-800">{label}</span>
-        {detail ? <span className="block text-[11px] text-slate-500">{detail}</span> : null}
-      </div>
-    </li>
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 29 29"
+      shapeRendering="crispEdges"
+      role="img"
+      aria-label="QR Code ilustrativo"
+    >
+      <rect width="29" height="29" fill="#ffffff" />
+      <path d="M1,1 h7 v7 h-7 z M2,2 v5 h5 v-5 z M3,3 h3 v3 h-3 z" fill="#111111" />
+      <path d="M21,1 h7 v7 h-7 z M22,2 v5 h5 v-5 z M23,3 h3 v3 h-3 z" fill="#111111" />
+      <path d="M1,21 h7 v7 h-7 z M2,22 v5 h5 v-5 z M3,23 h3 v3 h-3 z" fill="#111111" />
+      <path
+        d="M10,1 h2 v2 h-2 z M14,1 h1 v3 h-1 z M17,2 h2 v2 h-2 z M10,5 h3 v1 h-3 z M15,5 h2 v2 h-2 z M1,10 h2 v2 h-2 z M5,10 h3 v2 h-3 z M10,9 h2 v3 h-2 z M14,9 h3 v1 h-3 z M19,10 h2 v2 h-2 z M23,10 h2 v1 h-2 z M27,10 h1 v3 h-1 z M2,14 h3 v1 h-3 z M7,13 h2 v3 h-2 z M11,14 h4 v2 h-4 z M17,13 h2 v2 h-2 z M21,14 h3 v2 h-3 z M26,15 h2 v2 h-2 z M1,17 h2 v2 h-2 z M5,18 h3 v1 h-3 z M10,18 h2 v2 h-2 z M14,18 h2 v3 h-2 z M18,17 h3 v2 h-3 z M23,18 h2 v2 h-2 z M10,22 h3 v2 h-3 z M15,23 h2 v2 h-2 z M19,21 h2 v3 h-2 z M23,22 h3 v1 h-3 z M27,21 h1 v4 h-1 z M11,26 h2 v2 h-2 z M16,26 h3 v2 h-3 z M21,26 h2 v2 h-2 z M25,26 h3 v2 h-3 z"
+        fill="#111111"
+      />
+    </svg>
   );
 }
 
-function StatusBanner({ result }: { result: PublicVerificationResult }) {
-  switch (result.state) {
-    case "valid":
-      return (
-        <div className="flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-950">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#00995D] text-white shadow-sm">
-            <CheckCircle2 size={26} />
-          </div>
-          <div>
-            <h2 className="text-lg font-extrabold text-emerald-950 sm:text-xl">
-              Documento Válido e Ativo
-            </h2>
-            <p className="text-xs leading-relaxed text-emerald-800 sm:text-sm">
-              Este documento foi emitido pelo emissor registrado e sua integridade foi confirmada
-              pelo servidor do Meu Atestado.
-            </p>
-          </div>
-        </div>
-      );
-    case "revoked":
-      return (
-        <div className="flex items-center gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-red-950">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-red-600 text-white shadow-sm">
-            <ShieldAlert size={24} />
-          </div>
-          <div>
-            <h2 className="text-lg font-extrabold text-red-950 sm:text-xl">Documento Revogado</h2>
-            <p className="text-xs leading-relaxed text-red-800 sm:text-sm">
-              Este registro foi revogado e <strong>não deve ser aceito</strong> como documento ativo.
-              {result.document?.revocationReason ? ` Motivo: ${result.document.revocationReason}.` : ""}
-            </p>
-          </div>
-        </div>
-      );
-    case "expired":
-      return (
-        <div className="flex items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-950">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-amber-600 text-white shadow-sm">
-            <Clock size={24} />
-          </div>
-          <div>
-            <h2 className="text-lg font-extrabold text-amber-950 sm:text-xl">Documento Expirado</h2>
-            <p className="text-xs leading-relaxed text-amber-900 sm:text-sm">
-              O prazo de validade deste documento expirou e ele não se encontra mais ativo.
-            </p>
-          </div>
-        </div>
-      );
-    case "invalid":
-      return (
-        <div className="flex items-center gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-red-950">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-red-600 text-white shadow-sm">
-            <XCircle size={24} />
-          </div>
-          <div>
-            <h2 className="text-lg font-extrabold text-red-950 sm:text-xl">
-              Código Inválido ou Integridade Comprometida
-            </h2>
-            <p className="text-xs leading-relaxed text-red-800 sm:text-sm">
-              O identificador informado é inválido ou a verificação criptográfica de integridade não
-              foi aprovada.
-            </p>
-          </div>
-        </div>
-      );
-    case "verification_unavailable":
-      return (
-        <div className="flex items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-950">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-amber-600 text-white shadow-sm">
-            <AlertTriangle size={24} />
-          </div>
-          <div>
-            <h2 className="text-lg font-extrabold text-amber-950 sm:text-xl">
-              Verificação Temporariamente Indisponível
-            </h2>
-            <p className="text-xs leading-relaxed text-amber-900 sm:text-sm">
-              {result.retryAfterSeconds
-                ? `Muitas consultas recentes deste endereço. Aguarde ${result.retryAfterSeconds} segundos e tente novamente.`
-                : "Não foi possível completar a validação agora. Tente novamente em instantes."}
-            </p>
-          </div>
-        </div>
-      );
-    case "not_found":
-    default:
-      return (
-        <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-slate-900">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-slate-700 text-white shadow-sm">
-            <XCircle size={24} />
-          </div>
-          <div>
-            <h2 className="text-lg font-extrabold text-slate-900 sm:text-xl">
-              Documento Não Encontrado
-            </h2>
-            <p className="text-xs leading-relaxed text-slate-600 sm:text-sm">
-              Nenhum documento foi localizado para este código ou token de verificação.
-            </p>
-          </div>
-        </div>
-      );
-  }
-}
+export function VerificationPortalHeader({ isResultMode = false }: { isResultMode?: boolean }) {
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
-export function VerificationPortalHeader() {
   return (
-    <header className="border-b border-emerald-900/10 bg-[#007A4A] px-4 py-4 text-white shadow-sm">
-      <div className="mx-auto flex max-w-4xl items-center justify-between gap-4">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/15">
-            <ShieldCheck size={20} />
-          </span>
-          <div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-emerald-100">
-              Meu Atestado
-            </p>
-            <h1 className="text-base font-bold sm:text-lg">
-              Portal Independente de Verificação
-            </h1>
+    <>
+      <div
+        className={`vp-drawer-backdrop${drawerOpen ? " open" : ""}`}
+        onClick={() => setDrawerOpen(false)}
+        aria-hidden="true"
+      />
+      <aside
+        className={`vp-side-drawer${drawerOpen ? " open" : ""}`}
+        aria-label="Menu de navegação"
+        aria-hidden={!drawerOpen}
+      >
+        <div className="vp-drawer-head">
+          <div className="vp-brand-group">
+            <span className="vp-brand-badge">
+              <ShieldCheck size={20} />
+            </span>
+            <div className="vp-brand-text">
+              <span>Meu</span>
+              <span>Atestado</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="vp-close-btn"
+            aria-label="Fechar menu"
+            onClick={() => setDrawerOpen(false)}
+          >
+            ✕
+          </button>
+        </div>
+        <nav className="vp-drawer-nav">
+          <Link to="/validar" className="vp-drawer-link active" onClick={() => setDrawerOpen(false)}>
+            <FileCheck2 size={18} />
+            Consultar Documentos
+          </Link>
+        </nav>
+      </aside>
+
+      <header className="vp-header">
+        <div className="vp-header-inner">
+          <div className="vp-header-left">
+            <button
+              type="button"
+              className="vp-hamburger-btn"
+              aria-label="Abrir menu"
+              onClick={() => setDrawerOpen(true)}
+            >
+              <Menu size={22} />
+            </button>
+            <Link to="/validar" className="vp-brand-group">
+              <span className="vp-brand-badge">
+                <ShieldCheck size={22} />
+              </span>
+              <div className="vp-brand-text">
+                <span>Meu</span>
+                <span>Atestado</span>
+              </div>
+            </Link>
+            <div className="vp-header-divider" />
+            <div className="vp-header-info">
+              <span className="vp-header-title">
+                {isResultMode ? "Validação de Documentos" : "Consultar Documentos"}
+              </span>
+              <span className="vp-header-sub">
+                Portal Independente de Verificação — Meu Atestado
+              </span>
+            </div>
           </div>
         </div>
-        <Link
-          to="/validar"
-          className="rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/20"
-        >
-          Consultar código
-        </Link>
-      </div>
-    </header>
+      </header>
+    </>
   );
 }
 
 export function VerificationPortalFooter() {
   return (
-    <footer className="border-t border-slate-200 bg-white px-4 py-4 text-center text-xs text-slate-500">
-      <p>
-        Serviço independente de verificação de autenticidade e integridade —{" "}
-        <strong className="text-slate-700">Meu Atestado</strong>. Este portal não substitui nem
-        representa conselhos profissionais ou órgãos públicos.
-      </p>
+    <footer className="vp-footer">
+      <div style={{ width: 48 }} />
+      <div className="vp-footer-center">
+        PORTAL DE VERIFICAÇÃO © MEU ATESTADO — SERVIÇO INDEPENDENTE.
+      </div>
+      <div style={{ width: 48, textAlign: "right", opacity: 0.85 }}>v2.0</div>
     </footer>
+  );
+}
+
+function DocumentPreviewModal({
+  result,
+  onClose,
+}: {
+  result: PublicVerificationResult;
+  onClose: () => void;
+}) {
+  const doc = result.document;
+  if (!doc) return null;
+  const verifiedAtFmt = new Date(result.verifiedAt).toLocaleString("pt-BR");
+
+  return (
+    <div
+      className="vp-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="vp-preview-title"
+      onClick={onClose}
+    >
+      <div className="vp-modal-box" onClick={(e) => e.stopPropagation()}>
+        <div className="vp-modal-header">
+          <div>
+            <div style={{ fontSize: "0.68rem", textTransform: "uppercase", letterSpacing: "0.06em", opacity: 0.88 }}>
+              Resumo Verificado • Integridade SHA-256
+            </div>
+            <h4 id="vp-preview-title" style={{ margin: 0, fontSize: "1rem", fontWeight: 700 }}>
+              Visualização do Registro de Verificação
+            </h4>
+          </div>
+          <button type="button" className="vp-close-btn" aria-label="Fechar" onClick={onClose}>
+            ✕
+          </button>
+        </div>
+
+        <div className="vp-modal-body">
+          <div className="vp-preview-doc">
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "0.5rem",
+                flexWrap: "wrap",
+                paddingBottom: "0.75rem",
+                borderBottom: "1px solid #e2e8f0",
+              }}
+            >
+              <div>
+                <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "#007a4a", textTransform: "uppercase" }}>
+                  Meu Atestado • Verificação Independente
+                </div>
+                <div style={{ fontSize: "1.02rem", fontWeight: 800, color: "#1f2937" }}>
+                  Comprovante de Consulta
+                </div>
+              </div>
+              <div
+                style={{
+                  padding: "0.28rem 0.65rem",
+                  borderRadius: 5,
+                  background: "#ebf7f2",
+                  color: "#007a4a",
+                  fontFamily: "ui-monospace, monospace",
+                  fontSize: "0.8rem",
+                  fontWeight: 800,
+                }}
+              >
+                {doc.documentCode}
+              </div>
+            </div>
+
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "1fr 1fr",
+                gap: "0.85rem",
+                marginTop: "0.9rem",
+                fontSize: "0.82rem",
+              }}
+            >
+              <div>
+                <strong>Profissional Emitente:</strong>
+                <br />
+                {doc.medico}
+                <br />
+                CRM {doc.crm}
+              </div>
+              <div>
+                <strong>Titular (LGPD):</strong>
+                <br />
+                {doc.paciente}
+                <br />
+                CPF: <span style={{ fontFamily: "ui-monospace, monospace" }}>{doc.cpfMascarado}</span>
+              </div>
+              <div style={{ gridColumn: "1 / -1" }}>
+                <strong>Localidade / Unidade:</strong> {doc.hospital || doc.cidade}
+                {doc.hospital ? ` • ${doc.cidade}` : ""}
+              </div>
+            </div>
+
+            <div className="vp-highlight-card" style={{ marginTop: "0.9rem" }}>
+              <div className="vp-badge-tag">Atestado Médico</div>
+              <div className="vp-primary-title">{doc.periodoAfastamento}</div>
+              <div style={{ fontSize: "0.78rem", color: "#334155" }}>
+                Atendimento em <strong>{doc.dataAtendimento}</strong> • Emissão registrada em{" "}
+                <strong>{doc.dataEmissao}</strong>
+              </div>
+              <div style={{ fontSize: "0.72rem", color: "#64748b", marginTop: "0.35rem" }}>
+                Dados clínicos (CID/motivo) omitidos na consulta pública por proteção à privacidade (LGPD).
+              </div>
+            </div>
+
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "1rem",
+                flexWrap: "wrap",
+                marginTop: "1rem",
+                paddingTop: "0.85rem",
+                borderTop: "1px solid #e2e8f0",
+              }}
+            >
+              <div style={{ flex: 1, fontSize: "0.74rem", color: "#4b5563", overflowWrap: "anywhere" }}>
+                <strong>Verificação de integridade da plataforma</strong>
+                <br />
+                Verificado em: {verifiedAtFmt}
+                <br />
+                <span style={{ fontFamily: "ui-monospace, monospace" }}>SHA-256: {doc.integrityHash}</span>
+              </div>
+              <QrCodeIllustration size={84} />
+            </div>
+          </div>
+
+          <div className="vp-bottom-buttons vp-no-print" style={{ marginTop: "1rem" }}>
+            <button type="button" className="vp-btn-oval-white" onClick={onClose}>
+              Fechar
+            </button>
+            <button type="button" className="vp-btn-oval-green" onClick={() => window.print()}>
+              Imprimir / Salvar PDF
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -182,215 +271,298 @@ export function VerificationResultView({
   result: PublicVerificationResult;
   onNewSearch?: () => void;
 }) {
-  const [copiedHash, setCopiedHash] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [toast, setToast] = useState("");
   const doc = result.document;
   const verifiedAtFmt = new Date(result.verifiedAt).toLocaleString("pt-BR");
+
+  const statusTone: "valid" | "danger" | "warning" =
+    result.state === "valid"
+      ? "valid"
+      : result.state === "revoked" || result.state === "invalid"
+        ? "danger"
+        : "warning";
+
+  const statusTitle =
+    result.state === "valid"
+      ? "Documento validado com sucesso"
+      : result.state === "revoked"
+        ? "Documento revogado"
+        : result.state === "expired"
+          ? "Documento expirado"
+          : result.state === "invalid"
+            ? "Código inválido ou adulterado"
+            : result.state === "verification_unavailable"
+              ? "Verificação temporariamente indisponível"
+              : "Documento inválido ou não encontrado";
+
+  function showToast(msg: string) {
+    setToast(msg);
+    window.setTimeout(() => setToast(""), 2600);
+  }
 
   async function copiarHash() {
     if (!doc?.integrityHash) return;
     try {
       await navigator.clipboard.writeText(doc.integrityHash);
-      setCopiedHash(true);
-      window.setTimeout(() => setCopiedHash(false), 2000);
+      showToast("Hash SHA-256 copiado!");
     } catch {
-      /* fallback silencioso */
+      showToast("Não foi possível copiar automaticamente.");
     }
   }
 
-  return (
-    <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl">
-      <div className="space-y-6 p-6 sm:p-8">
-        <StatusBanner result={result} />
-
-        {doc ? (
-          <div className="grid gap-6 lg:grid-cols-12">
-            {/* Coluna esquerda: Emissor + Asserções separadas */}
-            <div className="space-y-4 lg:col-span-5">
-              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Identificação do Documento
-                </p>
-                <p className="mt-1 font-mono text-base font-bold text-slate-900">
-                  {doc.documentCode}
-                </p>
-                <div className="mt-3 space-y-2 border-t border-slate-200 pt-3 text-xs">
-                  <div>
-                    <span className="block text-slate-400">Profissional emissor</span>
-                    <strong className="text-slate-800">{doc.medico}</strong>
-                  </div>
-                  <div>
-                    <span className="block text-slate-400">Registro profissional</span>
-                    <strong className="text-slate-800">CRM {doc.crm}</strong>
-                  </div>
-                  {doc.hospital ? (
-                    <div>
-                      <span className="block text-slate-400">Unidade informada</span>
-                      <strong className="text-slate-800">{doc.hospital}</strong>
-                    </div>
-                  ) : null}
-                  <div>
-                    <span className="block text-slate-400">Emissão registrada</span>
-                    <strong className="text-slate-800">{doc.dataEmissao}</strong>
-                  </div>
-                  <div>
-                    <span className="block text-slate-400">Verificação realizada em</span>
-                    <strong className="text-slate-800">{verifiedAtFmt}</strong>
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Camadas Verificadas Independentemente
-                </p>
-                <ul className="space-y-1.5">
-                  <AssertionRow
-                    ok={result.assertions.documentExists}
-                    label="Documento localizado"
-                    detail="Registro presente na base verificável"
-                  />
-                  <AssertionRow
-                    ok={result.assertions.issuerVerified}
-                    label="Emissor identificado"
-                    detail={doc.medico}
-                  />
-                  <AssertionRow
-                    ok={result.assertions.integrityValid}
-                    label="Integridade SHA-256"
-                    detail={
-                      result.assertions.integrityValid
-                        ? "Dados conferem com o digest registrado"
-                        : "Divergência detectada no digest"
-                    }
-                  />
-                  <AssertionRow
-                    ok={result.assertions.digitalSignatureStatus === "icp_brasil_verified"}
-                    label="Assinatura digital certificada"
-                    detail={doc.digitalSignatureLabel}
-                  />
-                  <AssertionRow
-                    ok={result.assertions.documentActive}
-                    label="Status ativo"
-                    detail={
-                      result.assertions.documentActive
-                        ? "Sem revogação ou expiração registrada"
-                        : result.state === "revoked"
-                          ? `Revogado em ${doc.revokedAt ? new Date(doc.revokedAt).toLocaleString("pt-BR") : "—"}`
-                          : "Inativo / expirado"
-                    }
-                  />
-                </ul>
-              </div>
-            </div>
-
-            {/* Coluna direita: Resumo minimizado + Hash */}
-            <div className="space-y-4 lg:col-span-7">
-              <div className="rounded-2xl border border-slate-200 p-5">
-                <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-                  <FileCheck2 size={18} className="text-[#007A4A]" />
-                  <h3 className="text-sm font-bold text-slate-900">
-                    Resumo da Consulta (Dados Minimizados LGPD)
-                  </h3>
-                </div>
-                <dl className="mt-4 grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                      Titular
-                    </dt>
-                    <dd className="mt-0.5 text-sm font-bold text-slate-800">{doc.paciente}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                      CPF (Mascarado)
-                    </dt>
-                    <dd className="mt-0.5 font-mono text-sm font-bold text-slate-800">
-                      {doc.cpfMascarado}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                      Localidade
-                    </dt>
-                    <dd className="mt-0.5 text-sm font-semibold text-slate-700">{doc.cidade}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                      Data do atendimento
-                    </dt>
-                    <dd className="mt-0.5 text-sm font-semibold text-slate-700">
-                      {doc.dataAtendimento}
-                    </dd>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                      Período registrado
-                    </dt>
-                    <dd className="mt-0.5 text-sm font-semibold text-slate-700">
-                      {doc.periodoAfastamento}
-                    </dd>
-                  </div>
-                </dl>
-                <p className="mt-4 rounded-xl bg-slate-50 px-3 py-2 text-[11px] leading-relaxed text-slate-500">
-                  Por proteção à privacidade médica (LGPD), informações clínicas detalhadas como CID
-                  e descrição de doença não são exibidas na consulta pública online.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Hash SHA-256 de Integridade
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void copiarHash()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                  >
-                    {copiedHash ? <Check size={13} /> : <Copy size={13} />}
-                    {copiedHash ? "Hash copiado" : "Copiar Hash SHA-256"}
-                  </button>
-                </div>
-                <code className="mt-2 block break-all rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-[11px] text-slate-700">
-                  {doc.integrityHash}
-                </code>
-              </div>
-
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 text-xs leading-relaxed text-slate-600">
-                <strong className="text-slate-800">Transparência da Verificação:</strong> Esta
-                consulta confirma a existência, integridade e status ativo do registro diretamente no
-                servidor do <strong>Meu Atestado</strong>. Este portal realiza validação própria de
-                autenticidade e <strong>não afirma certificação ICP-Brasil</strong> salvo quando
-                uma assinatura qualificada independente estiver explicitamente verificada acima.
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600">
-            Verificação consultada em <strong>{verifiedAtFmt}</strong>. Confira o código digitado ou
-            leia novamente o QR Code impresso no documento.
-          </div>
-        )}
-
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+  if (!doc) {
+    return (
+      <div className="vp-invalid-card">
+        <div
+          className={`vp-invalid-box${
+            result.state === "revoked" || result.state === "invalid"
+              ? " danger"
+              : result.state === "expired" || result.state === "verification_unavailable"
+                ? " warning"
+                : ""
+          }`}
+        >
+          {statusTitle}
+        </div>
+        <p style={{ marginTop: "0.75rem", fontSize: "0.84rem", color: "#4b5563" }}>
+          {result.state === "verification_unavailable" && result.retryAfterSeconds
+            ? `Muitas consultas recentes deste endereço. Aguarde ${result.retryAfterSeconds} segundos e tente novamente.`
+            : "Nenhum registro ativo foi localizado para o código ou token informado. Confira o identificador ou leia novamente o QR Code do documento."}
+        </p>
+        <p style={{ marginTop: "0.4rem", fontSize: "0.76rem", color: "#64748b" }}>
+          Consulta realizada em {verifiedAtFmt}.
+        </p>
+        <div style={{ marginTop: "1.25rem" }}>
           {onNewSearch ? (
             <button
               type="button"
+              className="vp-btn-pill"
+              style={{ marginTop: 0 }}
               onClick={onNewSearch}
-              className="rounded-xl bg-[#007A4A] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#00613b]"
             >
-              Nova consulta
+              Nova Pesquisa
             </button>
           ) : (
-            <Link
-              to="/validar"
-              className="rounded-xl bg-[#007A4A] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#00613b]"
-            >
-              Consultar outro código
+            <Link to="/validar" className="vp-btn-pill" style={{ marginTop: 0 }}>
+              Nova Pesquisa
             </Link>
           )}
-          <span className="text-xs text-slate-400">Verificado em {verifiedAtFmt}</span>
         </div>
       </div>
-    </div>
+    );
+  }
+
+  const assertions = [
+    {
+      ok: result.assertions.documentExists,
+      label: "Documento localizado",
+      detail: "Registro presente na base verificável",
+    },
+    {
+      ok: result.assertions.issuerVerified,
+      label: "Emissor identificado",
+      detail: doc.medico,
+    },
+    {
+      ok: result.assertions.integrityValid,
+      label: "Integridade SHA-256",
+      detail: result.assertions.integrityValid
+        ? "Digest confere com o registro original"
+        : "Divergência detectada no digest",
+    },
+    {
+      ok: result.assertions.digitalSignatureStatus === "icp_brasil_verified",
+      label: "Assinatura digital certificada",
+      detail: doc.digitalSignatureLabel,
+    },
+    {
+      ok: result.assertions.documentActive,
+      label: "Status ativo",
+      detail: result.assertions.documentActive
+        ? "Sem revogação ou expiração registrada"
+        : result.state === "revoked"
+          ? `Revogado${doc.revokedAt ? ` em ${new Date(doc.revokedAt).toLocaleString("pt-BR")}` : ""}`
+          : "Inativo ou expirado",
+    },
+  ];
+
+  return (
+    <>
+      <div className="vp-result-layout">
+        <aside className={`vp-sidebar-panel${statusTone !== "valid" ? ` ${statusTone}` : ""}`}>
+          <div className={`vp-sidebar-status${statusTone !== "valid" ? ` ${statusTone}` : ""}`}>
+            {statusTitle}
+          </div>
+          <div className="vp-integrity-row">
+            <span className={`vp-signed-pill${statusTone !== "valid" ? ` ${statusTone}` : ""}`}>
+              <span>{result.state === "valid" ? "✓" : "!"}</span>
+              <span>
+                {result.state === "valid" ? "Integridade verificada" : "Atenção ao status"}
+              </span>
+            </span>
+          </div>
+
+          <div className="vp-meta-box">
+            <div className="vp-meta-label">Tipo</div>
+            <div className="vp-meta-val">Atestado Médico</div>
+          </div>
+          <div className="vp-meta-box">
+            <div className="vp-meta-label">Data da Emissão</div>
+            <div className="vp-meta-val">{doc.dataEmissao}</div>
+          </div>
+          <div className="vp-meta-box">
+            <div className="vp-meta-label">Código de Validação</div>
+            <div className="vp-meta-val mono">{doc.documentCode}</div>
+          </div>
+
+          <div className="vp-sidebar-divider">Dados do Emissor</div>
+          <div className="vp-meta-box">
+            <div className="vp-meta-label">Nome</div>
+            <div className="vp-meta-val" style={{ textTransform: "uppercase" }}>
+              {doc.medico}
+            </div>
+          </div>
+          <div className="vp-meta-box">
+            <div className="vp-meta-label">CRM</div>
+            <div className="vp-meta-val">{doc.crm}</div>
+          </div>
+          <div className="vp-meta-box">
+            <div className="vp-meta-label">Verificado em</div>
+            <div className="vp-meta-val">{verifiedAtFmt}</div>
+          </div>
+        </aside>
+
+        <div className="vp-main-col">
+          {onNewSearch ? (
+            <button type="button" className="vp-back-btn" onClick={onNewSearch}>
+              <span>←</span>
+              <span>Consulta de documento</span>
+            </button>
+          ) : (
+            <Link to="/validar" className="vp-back-btn">
+              <span>←</span>
+              <span>Consulta de documento</span>
+            </Link>
+          )}
+
+          <div className="vp-green-strip">Informações do documento verificado</div>
+
+          <div className="vp-info-two-col">
+            <div>
+              <div className="vp-info-block-title">Local de atendimento</div>
+              <div className="vp-info-item">
+                <strong>Unidade:</strong>
+                <span>{doc.hospital || "Não informado"}</span>
+              </div>
+              <div className="vp-info-item">
+                <strong>Localidade:</strong>
+                <span>{doc.cidade || "Não informado"}</span>
+              </div>
+            </div>
+            <div>
+              <div className="vp-info-block-title">Dados do Paciente (LGPD)</div>
+              <div className="vp-info-item">
+                <strong>Nome:</strong>
+                <span>{doc.paciente}</span>
+              </div>
+              <div className="vp-info-item">
+                <strong>CPF (Mascarado):</strong>
+                <span style={{ fontFamily: "ui-monospace, monospace" }}>{doc.cpfMascarado}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="vp-highlight-card">
+            <div className="vp-badge-tag">Atestado Médico</div>
+            <div className="vp-primary-title">{doc.periodoAfastamento}</div>
+            <div className="vp-dotted-row">
+              <span>Data do atendimento</span>
+              <span className="vp-dotted-spacer" />
+              <span>
+                <strong>{doc.dataAtendimento}</strong>
+              </span>
+            </div>
+            <div style={{ fontSize: "0.76rem", color: "#4b5563", marginTop: "0.25rem" }}>
+              Por proteção à privacidade médica (LGPD), informações clínicas como CID e descrição da
+              doença não são exibidas na consulta pública online.
+            </div>
+          </div>
+
+          <ul className="vp-assertions-list">
+            {assertions.map((a) => (
+              <li key={a.label} className="vp-assertion-item">
+                <span className={`vp-assertion-dot${a.ok ? " ok" : ""}`} aria-hidden="true">
+                  {a.ok ? <Check size={10} strokeWidth={3} /> : <span style={{ width: 6, height: 6, borderRadius: "50%", background: "currentColor" }} />}
+                </span>
+                <div>
+                  <strong style={{ color: "#1f2937" }}>{a.label}</strong>
+                  <span style={{ display: "block", color: "#64748b", fontSize: "0.72rem" }}>
+                    {a.detail}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+
+          <div className="vp-hash-box">
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem", flexWrap: "wrap" }}>
+              <span style={{ fontSize: "0.72rem", fontWeight: 700, color: "#475569", textTransform: "uppercase" }}>
+                Hash SHA-256 de Integridade
+              </span>
+              <button
+                type="button"
+                onClick={() => void copiarHash()}
+                className="vp-btn-oval-white"
+                style={{ padding: "0.28rem 0.75rem", fontSize: "0.73rem" }}
+              >
+                <Copy size={12} />
+                Copiar Hash SHA-256
+              </button>
+            </div>
+            <code className="vp-hash-code">{doc.integrityHash}</code>
+          </div>
+
+          <div className="vp-legal-note">
+            <strong>Transparência da Verificação:</strong> Esta consulta confirma a existência,
+            integridade e status ativo do registro diretamente no servidor do{" "}
+            <strong>Meu Atestado</strong>. Este portal é independente, não representa conselhos
+            profissionais ou órgãos públicos e <strong>não afirma certificação ICP-Brasil</strong>{" "}
+            salvo quando uma assinatura qualificada independente estiver explicitamente verificada
+            acima.
+          </div>
+
+          <div className="vp-bottom-buttons vp-no-print">
+            {onNewSearch ? (
+              <button type="button" className="vp-btn-oval-white" onClick={onNewSearch}>
+                Voltar
+              </button>
+            ) : (
+              <Link to="/validar" className="vp-btn-oval-white">
+                Voltar
+              </Link>
+            )}
+            <button type="button" className="vp-btn-oval-white" onClick={() => void copiarHash()}>
+              Copiar Hash SHA-256
+            </button>
+            <button
+              type="button"
+              className="vp-btn-oval-green"
+              onClick={() => setPreviewOpen(true)}
+            >
+              Visualizar documento
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {previewOpen ? (
+        <DocumentPreviewModal result={result} onClose={() => setPreviewOpen(false)} />
+      ) : null}
+
+      <div className="vp-toast-area" aria-live="polite">
+        {toast ? <div className="vp-toast">{toast}</div> : null}
+      </div>
+    </>
   );
 }

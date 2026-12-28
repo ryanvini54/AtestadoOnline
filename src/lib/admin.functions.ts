@@ -19,7 +19,9 @@ import {
   validarSessaoAdmin,
 } from "./admin-store.ts";
 import { loginAdmin } from "./admin-auth.ts";
-import { resolverAtorSessao } from "./admin-users-store.ts";
+import { resolverAtorSessao, listarAdminUsers } from "./admin-users-store.ts";
+import { calcularResumoGatewayEquipe, sanitizarRankingVendedores } from "./admin-gateway-calc.ts";
+import { dateKeyBrazil, isInAdminPeriod, isTodayBrazil, shiftDateKey } from "./admin-period.ts";
 import { listarLinksPagamento } from "./link-pagamento-store.ts";
 import { getHospitalById } from "./hospitais.ts";
 import { clientMeta } from "./request-meta.ts";
@@ -62,7 +64,14 @@ export const adminLogin = createServerFn({ method: "POST" })
   });
 
 export const adminDashboard = createServerFn({ method: "POST" })
-  .validator((d: unknown) => z.object({ session: z.string().min(1) }).parse(d))
+  .validator((d: unknown) =>
+    z
+      .object({
+        session: z.string().min(1),
+        periodo: z.enum(["all", "today", "yesterday", "7d", "30d"]).optional().default("all"),
+      })
+      .parse(d),
+  )
   .handler(async ({ data }) => {
     const actor = await resolverAtorSessao(data.session);
     if (!actor) {
@@ -73,77 +82,36 @@ export const adminDashboard = createServerFn({ method: "POST" })
       };
     }
 
+    const now = new Date();
+    const todayKey = dateKeyBrazil(now);
+    const inPeriod = (iso?: string | null) => isInAdminPeriod(iso, data.periodo, now);
+
     if (actor.role === "vendedor") {
-      const [todasSolicitacoes, todosLinks, todosPagamentos] = await Promise.all([
+      const [todasSolicitacoes, resumoEquipe] = await Promise.all([
         listarSolicitacoes(),
-        listarLinksPagamento(500),
-        listarPagamentos(),
+        calcularResumoGatewayEquipe(data.periodo),
       ]);
-      const hoje = new Date().toISOString().slice(0, 10);
-      const minhasSolicitacoes = todasSolicitacoes.filter((s) => s.criadoPorId === actor.userId);
-      const meusLinks = todosLinks.filter((l) => l.criadoPorId === actor.userId);
-      const meusLinkCodes = new Set(meusLinks.map((l) => l.code));
-      const meusPagamentos = todosPagamentos.filter(
-        (p) =>
-          p.criadoPorId === actor.userId || (p.pixLinkCode && meusLinkCodes.has(p.pixLinkCode)),
-      );
+      const meuResumo = resumoEquipe.membros.find((m) => m.id === actor.userId);
+      const rankingVendedores = sanitizarRankingVendedores(resumoEquipe.membros, actor.userId);
+      const todasMinhas = todasSolicitacoes.filter((s) => s.criadoPorId === actor.userId);
+      const minhasSolicitacoes = todasMinhas.filter((s) => inPeriod(s.criadoEm));
 
-      const seenPaidLinkCodes = new Set<string>();
-      let receitaPix = 0;
-      let vendasPagasQtd = 0;
-      let pixPendentes = 0;
-      let faturamentoHoje = 0;
-
-      for (const p of meusPagamentos) {
-        if (p.status === "paid") {
-          if (p.pixLinkCode) seenPaidLinkCodes.add(p.pixLinkCode);
-          receitaPix += p.amount || 0;
-          vendasPagasQtd += 1;
-          if ((p.paidAt || p.paidAtUtc || "").startsWith(hoje)) {
-            faturamentoHoje += p.amount || 0;
-          }
-        } else if (p.status === "pending") {
-          pixPendentes += 1;
-        }
-      }
-
-      for (const l of meusLinks) {
-        if (l.paymentStatus === "paid" && !seenPaidLinkCodes.has(l.code)) {
-          receitaPix += l.amount || 0;
-          vendasPagasQtd += 1;
-          if ((l.paidAt || l.createdAt).startsWith(hoje)) {
-            faturamentoHoje += l.amount || 0;
-          }
-        } else if (l.paymentStatus === "pending" && !l.orderId) {
-          pixPendentes += 1;
-        }
-      }
-
-      const manuaisPagos = minhasSolicitacoes.filter(
-        (s) => s.status === "pago" || s.status === "entregue",
-      );
-      const receitaManual = manuaisPagos.reduce(
-        (sum, s) => sum + precoPorDias(s.diasAfastamento || 1),
-        0,
-      );
-      const manuaisPagosHoje = manuaisPagos
-        .filter((s) => (s.entregueEm || s.atualizadoEm || s.criadoEm).startsWith(hoje))
-        .reduce((sum, s) => sum + precoPorDias(s.diasAfastamento || 1), 0);
-
-      vendasPagasQtd += manuaisPagos.length;
-      faturamentoHoje += manuaisPagosHoje;
-
-      const faturamentoBruto = Math.round((receitaPix + receitaManual) * 100) / 100;
-      const comissaoValor =
-        Math.round(faturamentoBruto * (actor.comissaoPct / 100) * 100) / 100;
-      const liquidoPlataforma = Math.round((faturamentoBruto - comissaoValor) * 100) / 100;
-      const pendentes = minhasSolicitacoes.filter((s) => s.status === "preview").length;
+      const faturamentoBruto = meuResumo?.vendasPagasTotal ?? 0;
+      const vendidoBrutoHoje = meuResumo?.vendidoBrutoHoje ?? 0;
+      const vendasPagasHojeQtd = meuResumo?.vendasPagasHojeQtd ?? 0;
+      const comissaoValor = meuResumo?.comissaoValor ?? 0;
+      const comissaoHojeValor = meuResumo?.comissaoHojeValor ?? 0;
+      const liquidoPlataforma = meuResumo?.liquidoPlataforma ?? 0;
+      const liquidoHoje = meuResumo?.liquidoHoje ?? 0;
+      const vendasPagasQtd = meuResumo?.vendasPagasQtd ?? 0;
+      const pixPendentes = meuResumo?.pendentesQtd ?? 0;
+      const pendentesManuais = minhasSolicitacoes.filter((s) => s.status === "preview").length;
       const concluidos = minhasSolicitacoes.filter((s) => s.status === "entregue").length;
       const cancelados = minhasSolicitacoes.filter((s) => s.status === "cancelado").length;
-      const linksPagos = meusLinks.filter((l) => l.paymentStatus === "paid").length;
-      const ticketMedio =
-        vendasPagasQtd > 0 ? Math.round((faturamentoBruto / vendasPagasQtd) * 100) / 100 : 0;
-      const tentativas = vendasPagasQtd + pixPendentes + pendentes;
+      const linksGerados = meuResumo?.linksGeradosQtd ?? 0;
+      const linksPagos = meuResumo?.linksPagosQtd ?? 0;
+      const ticketMedio = meuResumo?.ticketMedio ?? 0;
+      const conversaoPct = meuResumo?.conversaoPct ?? 0;
 
       const resumoVendedor = minhasSolicitacoes.map((s) => {
         const tel = (s.telefone || "").replace(/\D/g, "");
@@ -187,6 +155,7 @@ export const adminDashboard = createServerFn({ method: "POST" })
       return {
         success: true as const,
         role: "vendedor" as const,
+        periodo: data.periodo,
         user: {
           id: actor.userId,
           nome: actor.nome,
@@ -197,8 +166,8 @@ export const adminDashboard = createServerFn({ method: "POST" })
         redisDebug: redisEnvDebug(),
         stats: {
           totalPreviews: minhasSolicitacoes.length,
-          previewsHoje: minhasSolicitacoes.filter((s) => s.criadoEm.startsWith(hoje)).length,
-          pendentes,
+          previewsHoje: todasMinhas.filter((s) => isTodayBrazil(s.criadoEm, now)).length,
+          pendentes: pendentesManuais,
           concluidos,
           cancelados,
           pagos: vendasPagasQtd,
@@ -209,16 +178,21 @@ export const adminDashboard = createServerFn({ method: "POST" })
           sessoesRastreadas: 0,
           sessoesInativas: 0,
           comPrevia: minhasSolicitacoes.length,
-          pedidosPixPagos: linksPagos,
+          pedidosPixPagos: vendasPagasQtd,
           faturamentoBruto,
           faturamentoLiquido: liquidoPlataforma,
+          liquidoHoje,
           comissaoValor,
-          linksGerados: meusLinks.length,
+          comissaoHojeValor,
+          vendidoBrutoHoje,
+          vendasPagasHojeQtd,
+          linksGerados,
           linksPagos,
-          faturamentoHoje: Math.round(faturamentoHoje * 100) / 100,
+          faturamentoHoje: vendidoBrutoHoje,
           ticketMedio,
-          conversaoPct: tentativas > 0 ? Math.round((vendasPagasQtd / tentativas) * 1000) / 10 : 0,
+          conversaoPct,
         },
+        rankingVendedores,
         eventosRecentes: [] as Array<{ id: string; tipo: string; resumo: string; referenciaId?: string; em: string }>,
         alertas: [] as Array<{ id: string; nivel: "info" | "warning" | "critical"; titulo: string; descricao: string }>,
         charts: null,
@@ -239,59 +213,62 @@ export const adminDashboard = createServerFn({ method: "POST" })
       };
     }
 
-    const [solicitacoes, acessos, pagamentos, eventosRecentes] = await Promise.all([
-      listarSolicitacoes(),
-      listarAcessos(20_000),
-      listarPagamentos(),
-      listarEventosOperacionais(25),
-    ]);
-    const hoje = new Date().toISOString().slice(0, 10);
-    const previewsHoje = solicitacoes.filter((s) => s.criadoEm.startsWith(hoje)).length;
+    const [todasSolicitacoes, todosAcessos, todosPagamentos, eventosRecentes, resumoEquipe] =
+      await Promise.all([
+        listarSolicitacoes(),
+        listarAcessos(20_000),
+        listarPagamentos(),
+        listarEventosOperacionais(25),
+        calcularResumoGatewayEquipe(data.periodo),
+      ]);
+
+    const solicitacoes = todasSolicitacoes.filter((s) => inPeriod(s.criadoEm));
+    const acessos = todosAcessos.filter((a) => inPeriod(a.em));
+    const pagamentosPeriodo = todosPagamentos.filter((p) =>
+      inPeriod(p.status === "paid" ? p.paidAt || p.createdAt : p.createdAt),
+    );
+    const rankingVendedores = sanitizarRankingVendedores(resumoEquipe.membros);
+
+    const previewsHoje = todasSolicitacoes.filter((s) => isTodayBrazil(s.criadoEm, now)).length;
     const entregues = solicitacoes.filter((s) => s.status === "entregue").length;
     const cancelados = solicitacoes.filter((s) => s.status === "cancelado").length;
     const pendentes = solicitacoes.filter((s) => s.status === "preview").length;
     const concluidos = entregues;
-    const pagos = solicitacoes.filter((s) => s.status === "pago" || s.status === "entregue").length;
     const comPrevia = solicitacoes.filter((s) => Boolean(s.tokenValidacao && s.cid)).length;
 
-    const pagosPix = pagamentos.filter((p) => p.status === "paid");
-    const pagamentosPendentes = pagamentos.filter((p) => p.status === "pending").length;
-    const pagamentosFalhos = pagamentos.filter(
+    // REGRA: Faturamento confirmado = APENAS Pix realmente confirmado (status === "paid").
+    const pagosPixTodos = todosPagamentos.filter((p) => p.status === "paid");
+    const pagamentosPendentes = pagamentosPeriodo.filter((p) => p.status === "pending").length;
+    const pagamentosFalhos = pagamentosPeriodo.filter(
       (p) => p.status === "failed" || p.status === "expired",
     ).length;
-    const faturamentoBruto = pagosPix.reduce((sum, p) => sum + (p.amount || 0), 0);
-    const faturamentoLiquido = pagosPix.reduce((sum, p) => sum + (p.netAmount || p.amount || 0), 0);
-    const faturamentoHoje = pagosPix
-      .filter((p) => (p.paidAt || p.paidAtUtc || "").startsWith(hoje))
-      .reduce((sum, p) => sum + (p.amount || 0), 0);
-    const ticketMedio = pagosPix.length ? faturamentoBruto / pagosPix.length : 0;
 
-    // Fallback: estima receita pelos leads pagos se ainda não houver Pix no store
-    const receitaEstimadaLeads = solicitacoes
-      .filter((s) => s.status === "pago" || s.status === "entregue")
-      .reduce((sum, s) => sum + precoPorDias(s.diasAfastamento || 1), 0);
+    const faturamentoBruto = resumoEquipe.totais.totalGeralVendido;
+    const vendidoBrutoHoje = resumoEquipe.totais.totalGeralVendidoHoje;
+    const faturamentoHoje = vendidoBrutoHoje;
+    const faturamentoLiquido = resumoEquipe.totais.totalGeralLiquido;
+    const liquidoHoje = resumoEquipe.totais.totalGeralLiquidoHoje;
+    const comissaoValor = resumoEquipe.totais.totalEquipeComissoes;
+    const comissaoHojeValor = resumoEquipe.totais.totalEquipeComissoesHoje;
+    const pagos = resumoEquipe.totais.totalGeralVendasQtd;
+    const vendasPagasHojeQtd =
+      resumoEquipe.membros.reduce((sum, m) => sum + m.vendasPagasHojeQtd, 0) +
+      resumoEquipe.direto.vendasPagasHojeQtd;
+    const ticketMedio = pagos > 0 ? Math.round((faturamentoBruto / pagos) * 100) / 100 : 0;
+    const tentativas = pagos + pendentes + pagamentosPendentes;
 
     const dias = 14;
     const receitaPorDia: { dia: string; label: string; bruto: number; pedidos: number }[] = [];
     for (let i = dias - 1; i >= 0; i--) {
-      const d = new Date();
-      d.setHours(12, 0, 0, 0);
-      d.setDate(d.getDate() - i);
-      const key = d.toISOString().slice(0, 10);
-      const doDia = pagosPix.filter((p) => (p.paidAt || p.createdAt || "").startsWith(key));
-      const brutoLeads = solicitacoes
-        .filter(
-          (s) =>
-            (s.status === "pago" || s.status === "entregue") &&
-            (s.entregueEm || s.atualizadoEm || s.criadoEm).startsWith(key),
-        )
-        .reduce((sum, s) => sum + precoPorDias(s.diasAfastamento || 1), 0);
+      const key = shiftDateKey(todayKey, -i);
+      const [, mo, da] = key.split("-");
+      const doDia = pagosPixTodos.filter((p) => dateKeyBrazil(p.paidAt || p.createdAt) === key);
       const brutoPix = doDia.reduce((sum, p) => sum + (p.amount || 0), 0);
       receitaPorDia.push({
         dia: key,
-        label: d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" }),
-        bruto: Math.round((brutoPix > 0 ? brutoPix : brutoLeads) * 100) / 100,
-        pedidos: doDia.length || (brutoLeads > 0 ? 1 : 0),
+        label: `${da}/${mo}`,
+        bruto: Math.round(brutoPix * 100) / 100,
+        pedidos: doDia.length,
       });
     }
 
@@ -406,7 +383,7 @@ export const adminDashboard = createServerFn({ method: "POST" })
       });
     }
     const limitePixAntigo = Date.now() - 30 * 60 * 1000;
-    const pixAntigosPendentes = pagamentos.filter(
+    const pixAntigosPendentes = todosPagamentos.filter(
       (p) => p.status === "pending" && Date.parse(p.createdAt || "") <= limitePixAntigo,
     ).length;
     if (pixAntigosPendentes > 0) {
@@ -429,6 +406,7 @@ export const adminDashboard = createServerFn({ method: "POST" })
     return {
       success: true as const,
       role: "owner" as const,
+      periodo: data.periodo,
       user: {
         id: "owner",
         nome: "Administrador",
@@ -451,16 +429,21 @@ export const adminDashboard = createServerFn({ method: "POST" })
         sessoesRastreadas: ultimaEtapaPorSessao.size,
         sessoesInativas,
         comPrevia,
-        pedidosPixPagos: pagosPix.length,
-        faturamentoBruto: Math.round((faturamentoBruto || receitaEstimadaLeads) * 100) / 100,
-        faturamentoLiquido: Math.round((faturamentoLiquido || receitaEstimadaLeads) * 100) / 100,
-        comissaoValor: 0,
-        linksGerados: 0,
-        linksPagos: 0,
-        faturamentoHoje: Math.round(faturamentoHoje * 100) / 100,
-        ticketMedio: Math.round(ticketMedio * 100) / 100,
-        conversaoPct: comPrevia > 0 ? Math.round((pagos / comPrevia) * 1000) / 10 : 0,
+        pedidosPixPagos: pagos,
+        faturamentoBruto,
+        faturamentoLiquido,
+        liquidoHoje,
+        comissaoValor,
+        comissaoHojeValor,
+        vendidoBrutoHoje,
+        vendasPagasHojeQtd,
+        linksGerados: resumoEquipe.direto.linksGeradosQtd + resumoEquipe.membros.reduce((s, m) => s + m.linksGeradosQtd, 0),
+        linksPagos: resumoEquipe.direto.linksPagosQtd + resumoEquipe.membros.reduce((s, m) => s + m.linksPagosQtd, 0),
+        faturamentoHoje,
+        ticketMedio,
+        conversaoPct: tentativas > 0 ? Math.round((pagos / tentativas) * 1000) / 10 : 0,
       },
+      rankingVendedores,
       eventosRecentes,
       alertas,
       charts: {
@@ -516,7 +499,7 @@ export const adminGerarPdfFinal = createServerFn({ method: "POST" })
 
     if (!data.somenteVisualizar) {
       await atualizarSolicitacao(data.id, {
-        status: registro.status === "entregue" ? "entregue" : "pago",
+        status: registro.status,
         pdfFinalGeradoEm: new Date().toISOString(),
       });
     }
@@ -594,10 +577,109 @@ export const adminExcluirLead = createServerFn({ method: "POST" })
     z.object({ session: z.string().min(1), id: z.string().min(1) }).parse(d),
   )
   .handler(async ({ data }) => {
-    exigirSessao(data.session);
+    const actor = await resolverAtorSessao(data.session);
+    if (!actor) {
+      throw new Error("AUTH_REQUIRED: Sessão admin inválida ou expirada");
+    }
+    const registro = await buscarSolicitacao(data.id);
+    if (!registro) return { success: false as const, message: "Lead não encontrado" };
+    if (actor.role === "vendedor" && registro.criadoPorId !== actor.userId) {
+      return { success: false as const, message: "Sem permissão para excluir este cliente." };
+    }
     const ok = await excluirSolicitacao(data.id);
     if (!ok) return { success: false as const, message: "Lead não encontrado" };
+    await registrarEventoOperacional({
+      tipo: "request.deleted",
+      resumo: `Cliente excluído (${registro.paciente}) por ${actor.nome}`,
+      referenciaId: data.id,
+    });
     return { success: true as const };
+  });
+
+export const adminListarNotificacoesPix = createServerFn({ method: "POST" })
+  .validator((d: unknown) => z.object({ session: z.string().min(1) }).parse(d))
+  .handler(async ({ data }) => {
+    exigirSessao(data.session);
+    const [pagamentos, links, users] = await Promise.all([
+      listarPagamentos(),
+      listarLinksPagamento(500),
+      listarAdminUsers(),
+    ]);
+    const usersById = new Map(users.map((u) => [u.id, u.nome]));
+    const linksByCode = new Map(links.map((l) => [l.code, l]));
+    const seenOrderIds = new Set<string>();
+    const seenTxnIds = new Set<string>();
+    const seenLinkCodes = new Set<string>();
+
+    const notificacoes: Array<{
+      id: string;
+      orderId: string;
+      amount: number;
+      amountFormatted: string;
+      vendedorNome: string;
+      clienteNome: string;
+      paidAt: string;
+      resumo: string;
+    }> = [];
+
+    for (const p of pagamentos) {
+      if (p.status !== "paid") continue;
+      seenOrderIds.add(p.orderId);
+      if (p.transactionId) seenTxnIds.add(p.transactionId);
+      if (p.pixLinkCode) seenLinkCodes.add(p.pixLinkCode);
+      const link = p.pixLinkCode ? linksByCode.get(p.pixLinkCode) : undefined;
+      const sellerId = p.criadoPorId || link?.criadoPorId;
+      const vendedorNome =
+        p.criadoPorNome ||
+        (sellerId ? usersById.get(sellerId) : undefined) ||
+        link?.criadoPorNome ||
+        "Direto / Site";
+      const amountFmt = formatarPreco(p.amount || 0);
+      const paidAt = p.paidAt || p.createdAt;
+      notificacoes.push({
+        id: p.orderId,
+        orderId: p.orderId,
+        amount: p.amount || 0,
+        amountFormatted: amountFmt,
+        vendedorNome,
+        clienteNome: p.customer?.name || "Cliente",
+        paidAt,
+        resumo: `Venda aprovada (${amountFmt}) — ${vendedorNome}`,
+      });
+    }
+
+    for (const l of links) {
+      if (l.paymentStatus !== "paid") continue;
+      if (
+        seenLinkCodes.has(l.code) ||
+        (l.orderId && seenOrderIds.has(l.orderId)) ||
+        (l.transactionId && seenTxnIds.has(l.transactionId))
+      ) {
+        continue;
+      }
+      const vendedorNome =
+        l.criadoPorNome ||
+        (l.criadoPorId ? usersById.get(l.criadoPorId) : undefined) ||
+        "Direto / Site";
+      const amountFmt = formatarPreco(l.amount || 0);
+      const paidAt = l.paidAt || l.createdAt;
+      notificacoes.push({
+        id: `link_${l.code}`,
+        orderId: l.orderId || l.code,
+        amount: l.amount || 0,
+        amountFormatted: amountFmt,
+        vendedorNome,
+        clienteNome: l.name || "Cliente",
+        paidAt,
+        resumo: `Venda aprovada (${amountFmt}) — ${vendedorNome}`,
+      });
+    }
+
+    notificacoes.sort((a, b) => Date.parse(b.paidAt || "") - Date.parse(a.paidAt || ""));
+    return {
+      success: true as const,
+      notificacoes: notificacoes.slice(0, 25),
+    };
   });
 
 export const adminRevogarConsentimento = createServerFn({ method: "POST" })
@@ -835,7 +917,7 @@ export const adminCriarManual = createServerFn({ method: "POST" })
       validacaoUrl,
       ip: meta.ip,
       userAgent: meta.userAgent,
-      status: data.gerarComMarcaDagua ? "preview" : "pago",
+      status: "preview",
       input,
       pdfFinalGeradoEm: data.gerarComMarcaDagua ? undefined : new Date().toISOString(),
       criadoPorId: actor.role === "vendedor" ? actor.userId : "owner",
@@ -845,13 +927,13 @@ export const adminCriarManual = createServerFn({ method: "POST" })
 
     await registrarEventoOperacional({
       tipo: "request.manual_created",
-      resumo: `Solicitação manual criada (${dias} dia(s)) por ${actor.nome}`,
+      resumo: `Solicitação manual pendente criada (${dias} dia(s)) por ${actor.nome}`,
       referenciaId: lead.id,
     });
 
     try {
       await emitirEventoCore({
-        event_type: data.gerarComMarcaDagua ? "form.step_completed" : "payment.confirmed",
+        event_type: "form.step_completed",
         request_ref: lead.id,
         lead_ref: {
           name: input.nome,
@@ -862,6 +944,7 @@ export const adminCriarManual = createServerFn({ method: "POST" })
           source: "admin_manual",
           days_requested: dias,
           is_preview: data.gerarComMarcaDagua,
+          awaiting_pix_confirmation: true,
         },
       });
     } catch (err) {

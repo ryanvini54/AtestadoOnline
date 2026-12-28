@@ -1,5 +1,5 @@
 import { createFileRoute, Outlet, useChildMatches } from "@tanstack/react-router";
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -16,11 +16,17 @@ import {
   adminDashboard,
   adminExcluirLead,
   adminGerarPdfFinal,
+  adminListarNotificacoesPix,
   adminLogin,
   adminMarcarStatus,
   adminRevogarConsentimento,
   adminRevogarDocumento,
 } from "@/lib/admin.functions";
+import {
+  ADMIN_PERIOD_OPTIONS,
+  labelAdminPeriod,
+  type AdminPeriodKey,
+} from "@/lib/admin-period";
 import { AdminSalesCenter } from "@/components/AdminSalesCenter";
 import { AdminTeamGateway } from "@/components/AdminTeamGateway";
 import { getHospitalById, HOSPITALS } from "@/lib/hospitais";
@@ -60,10 +66,47 @@ export const Route = createFileRoute("/MfcgzQhVNZkBWLL")({
 });
 
 const SESSION_KEY = "meuatestado-admin-session";
+const OWNER_BACKUP_SESSION_KEY = "meuatestado-owner-backup-session";
+const PIX_SEEN_IDS_KEY = "meuatestado-pix-seen-ids";
+const PIX_SOUND_KEY = "meuatestado-pix-sound-enabled";
 
 type DashData = Awaited<ReturnType<typeof adminDashboard>>;
 type Lead = Extract<DashData, { success: true }>["solicitacoes"][number];
 type AcessoRow = Extract<DashData, { success: true }>["acessos"][number];
+type PixNotifRow = Extract<
+  Awaited<ReturnType<typeof adminListarNotificacoesPix>>,
+  { success: true }
+>["notificacoes"][number];
+
+function rankBadgeClass(pos: number) {
+  if (pos === 1) return "border-amber-300 bg-amber-100 text-amber-900";
+  if (pos === 2) return "border-slate-300 bg-slate-200 text-slate-800";
+  if (pos === 3) return "border-orange-300 bg-orange-100 text-orange-900";
+  return "border-slate-200 bg-slate-100 text-slate-600";
+}
+
+function playPixChime() {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(990, ctx.currentTime + 0.14);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.36);
+  } catch {
+    // Browser autoplay policy may block chime until user interaction
+  }
+}
 
 function formatarData(iso: string) {
   try {
@@ -305,16 +348,14 @@ function LeadDetailModal({
               Revogar documento
             </button>
           ) : null}
-          {isOwner ? (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onExcluir}
-              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-semibold text-red-700"
-            >
-              Excluir
-            </button>
-          ) : null}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onExcluir}
+            className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-semibold text-red-700"
+          >
+            Excluir
+          </button>
         </div>
       </div>
     </div>
@@ -342,6 +383,8 @@ function AdminPage() {
 
 function AdminDashboard() {
   const [session, setSession] = useState<string | null>(null);
+  const [ownerBackupSession, setOwnerBackupSession] = useState<string | null>(null);
+  const [periodo, setPeriodo] = useState<AdminPeriodKey>("all");
   const [loginEmail, setLoginEmail] = useState("");
   const [senha, setSenha] = useState("");
   const [erroLogin, setErroLogin] = useState("");
@@ -371,52 +414,209 @@ function AdminDashboard() {
   const [leadModal, setLeadModal] = useState<Lead | null>(null);
   const [acessoAberto, setAcessoAberto] = useState<string | null>(null);
 
+  const [notificacoesPix, setNotificacoesPix] = useState<PixNotifRow[]>([]);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifUnread, setNotifUnread] = useState(0);
+  const [notifToast, setNotifToast] = useState<PixNotifRow | null>(null);
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission | "unsupported">(
+    "unsupported",
+  );
+  const [notifSound, setNotifSound] = useState(true);
+  const pixInitRef = useRef(false);
+  const toastTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
     const saved = sessionStorage.getItem(SESSION_KEY);
     if (saved) setSession(saved);
-  }, []);
-
-  const carregar = useCallback(async (sess: string) => {
-    setLoadingDash(true);
-    setErro("");
-    try {
-      const data = await adminDashboard({ data: { session: sess } });
-      if (!data.success) {
-        setErroLogin(data.message || "Sessão expirada — entre de novo");
-        setSession(null);
-        sessionStorage.removeItem(SESSION_KEY);
-        setDash(null);
-        return;
+    const backup = sessionStorage.getItem(OWNER_BACKUP_SESSION_KEY);
+    if (backup) setOwnerBackupSession(backup);
+    if (typeof window !== "undefined") {
+      if ("Notification" in window) {
+        setNotifPermission(Notification.permission);
       }
-      setDash(data);
-      if (data.role === "vendedor") {
-        setTab((current) =>
-          current === "leads" ||
-          current === "pagamento" ||
-          current === "link" ||
-          current === "manual"
-            ? current
-            : "leads",
-        );
-      }
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : "Erro ao carregar painel";
-      if (msg.includes("AUTH_REQUIRED") || /sess[aã]o admin inválida/i.test(msg)) {
-        setErroLogin("Sessão inválida ou expirada — entre de novo");
-        setSession(null);
-        sessionStorage.removeItem(SESSION_KEY);
-        setDash(null);
-      } else {
-        setErro(msg);
-      }
-    } finally {
-      setLoadingDash(false);
+      const soundPref = localStorage.getItem(PIX_SOUND_KEY);
+      if (soundPref === "0") setNotifSound(false);
     }
   }, []);
 
+  const carregar = useCallback(
+    async (sess: string, targetPeriodo?: AdminPeriodKey) => {
+      setLoadingDash(true);
+      setErro("");
+      try {
+        const data = await adminDashboard({
+          data: { session: sess, periodo: targetPeriodo ?? periodo },
+        });
+        if (!data.success) {
+          setErroLogin(data.message || "Sessão expirada — entre de novo");
+          setSession(null);
+          sessionStorage.removeItem(SESSION_KEY);
+          setDash(null);
+          return;
+        }
+        setDash(data);
+        if (data.role === "vendedor") {
+          setTab((current) =>
+            current === "leads" ||
+            current === "pagamento" ||
+            current === "link" ||
+            current === "manual"
+              ? current
+              : "leads",
+          );
+        }
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : "Erro ao carregar painel";
+        if (msg.includes("AUTH_REQUIRED") || /sess[aã]o admin inválida/i.test(msg)) {
+          setErroLogin("Sessão inválida ou expirada — entre de novo");
+          setSession(null);
+          sessionStorage.removeItem(SESSION_KEY);
+          setDash(null);
+        } else {
+          setErro(msg);
+        }
+      } finally {
+        setLoadingDash(false);
+      }
+    },
+    [periodo],
+  );
+
   useEffect(() => {
-    if (session) void carregar(session);
-  }, [session, carregar]);
+    if (session) void carregar(session, periodo);
+  }, [session, periodo, carregar]);
+
+  const roleIsOwner = Boolean(dash && dash.success && dash.role === "owner");
+
+  useEffect(() => {
+    if (!session || !roleIsOwner) return;
+    let cancelled = false;
+
+    const loadSeen = (): Set<string> => {
+      try {
+        const raw = localStorage.getItem(PIX_SEEN_IDS_KEY);
+        if (!raw) return new Set();
+        const parsed = JSON.parse(raw) as unknown;
+        return new Set(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : []);
+      } catch {
+        return new Set();
+      }
+    };
+
+    const saveSeen = (set: Set<string>) => {
+      try {
+        localStorage.setItem(PIX_SEEN_IDS_KEY, JSON.stringify(Array.from(set).slice(-200)));
+      } catch {
+        // ignore storage quota errors
+      }
+    };
+
+    const pollPix = async () => {
+      if (cancelled || document.visibilityState !== "visible") return;
+      try {
+        const res = await adminListarNotificacoesPix({ data: { session } });
+        if (cancelled || !res.success) return;
+        const list = res.notificacoes;
+        setNotificacoesPix(list);
+
+        const seen = loadSeen();
+        if (!pixInitRef.current) {
+          for (const item of list) seen.add(item.id);
+          saveSeen(seen);
+          pixInitRef.current = true;
+          return;
+        }
+
+        const novidades = list.filter((item) => !seen.has(item.id));
+        if (novidades.length > 0) {
+          for (const item of novidades) seen.add(item.id);
+          saveSeen(seen);
+          const maisRecente = novidades[0]!;
+          setNotifUnread((c) => c + novidades.length);
+          setNotifToast(maisRecente);
+          if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+          toastTimerRef.current = window.setTimeout(() => setNotifToast(null), 7000);
+
+          if (notifSound) playPixChime();
+          if (
+            typeof window !== "undefined" &&
+            "Notification" in window &&
+            Notification.permission === "granted"
+          ) {
+            try {
+              new Notification("Pix aprovado · Meu Atestado", {
+                body: maisRecente.resumo,
+                tag: maisRecente.id,
+              });
+            } catch {
+              // ignore notification error on unsupported mobile browsers
+            }
+          }
+          // Atualiza os cards automaticamente ao confirmar um Pix
+          void carregar(session, periodo);
+        }
+      } catch {
+        // polling errors stay silent
+      }
+    };
+
+    void pollPix();
+    const timer = window.setInterval(() => {
+      void pollPix();
+    }, 15_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [session, roleIsOwner, notifSound, carregar, periodo]);
+
+  async function ativarPushBrowser() {
+    if (typeof window === "undefined" || !("Notification" in window)) {
+      setNotifPermission("unsupported");
+      return;
+    }
+    const result = await Notification.requestPermission();
+    setNotifPermission(result);
+    if (result === "granted") {
+      setOkMsg("Notificações push do navegador ativadas para confirmações de Pix!");
+    }
+  }
+
+  function alternarSomPix() {
+    setNotifSound((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(PIX_SOUND_KEY, next ? "1" : "0");
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }
+
+  function entrarComoVendedor(sellerSession: string, sellerNome: string) {
+    if (!session) return;
+    sessionStorage.setItem(OWNER_BACKUP_SESSION_KEY, session);
+    setOwnerBackupSession(session);
+    sessionStorage.setItem(SESSION_KEY, sellerSession);
+    setSession(sellerSession);
+    setTab("leads");
+    setLeadModal(null);
+    setNotifOpen(false);
+    setOkMsg(`Você entrou no painel de ${sellerNome}.`);
+  }
+
+  function voltarAoMeuAdmin() {
+    const backup = ownerBackupSession || sessionStorage.getItem(OWNER_BACKUP_SESSION_KEY);
+    sessionStorage.removeItem(OWNER_BACKUP_SESSION_KEY);
+    setOwnerBackupSession(null);
+    if (!backup) return;
+    sessionStorage.setItem(SESSION_KEY, backup);
+    setSession(backup);
+    setTab("equipe");
+    setLeadModal(null);
+    setOkMsg("Você voltou para o seu painel de administrador.");
+  }
 
   useEffect(() => {
     if (!leadModal || !dash || !dash.success) return;
@@ -465,8 +665,14 @@ function AdminDashboard() {
 
   function logout() {
     sessionStorage.removeItem(SESSION_KEY);
+    sessionStorage.removeItem(OWNER_BACKUP_SESSION_KEY);
+    pixInitRef.current = false;
+    setOwnerBackupSession(null);
     setSession(null);
     setDash(null);
+    setNotificacoesPix([]);
+    setNotifUnread(0);
+    setNotifToast(null);
   }
 
   async function baixarPdfFinal(id: string) {
@@ -641,11 +847,40 @@ function AdminDashboard() {
   const alertas = dash && "alertas" in dash && dash.success ? dash.alertas : [];
   const eventosRecentes =
     dash && "eventosRecentes" in dash && dash.success ? dash.eventosRecentes : [];
+  const rankingVendedores =
+    dash && "rankingVendedores" in dash && dash.success ? dash.rankingVendedores : [];
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900">
+      {notifToast ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed right-4 top-4 z-50 w-[340px] max-w-[calc(100vw-2rem)] rounded-2xl border border-emerald-200 bg-white p-4 shadow-2xl ring-1 ring-emerald-500/20"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#00995D]">
+                Pix confirmado agora
+              </p>
+              <p className="mt-0.5 text-sm font-bold text-slate-900">{notifToast.resumo}</p>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Cliente: {notifToast.clienteNome} · {formatarData(notifToast.paidAt)}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setNotifToast(null)}
+              className="rounded-md px-1.5 py-0.5 text-xs font-semibold text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-4">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-400">
               Meu Atestado {isOwner ? "" : "· Área do vendedor"}
@@ -660,7 +895,72 @@ function AdminDashboard() {
               </p>
             ) : null}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {isOwner ? (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotifOpen((v) => !v);
+                    setNotifUnread(0);
+                  }}
+                  className="relative rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-100"
+                >
+                  Notificações
+                  {notifUnread > 0 ? (
+                    <span className="ml-1.5 inline-flex min-w-[20px] items-center justify-center rounded-full bg-[#00995D] px-1.5 text-[11px] font-bold text-white">
+                      {notifUnread}
+                    </span>
+                  ) : null}
+                </button>
+                {notifOpen ? (
+                  <div className="absolute right-0 top-12 z-40 w-[340px] max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-3 shadow-2xl">
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                      <span className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                        Pix confirmados
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={alternarSomPix}
+                          className="rounded-md border border-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                        >
+                          Som: {notifSound ? "On" : "Off"}
+                        </button>
+                        {notifPermission !== "granted" && notifPermission !== "unsupported" ? (
+                          <button
+                            type="button"
+                            onClick={() => void ativarPushBrowser()}
+                            className="rounded-md bg-[#00995D] px-2 py-0.5 text-[11px] font-semibold text-white hover:opacity-90"
+                          >
+                            Ativar Push
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                    {notificacoesPix.length === 0 ? (
+                      <p className="py-5 text-center text-xs text-slate-400">
+                        Nenhum Pix confirmado ainda.
+                      </p>
+                    ) : (
+                      <ul className="mt-2 max-h-72 space-y-1.5 overflow-y-auto text-xs">
+                        {notificacoesPix.map((n) => (
+                          <li
+                            key={n.id}
+                            className="rounded-lg border border-slate-100 bg-slate-50 px-2.5 py-2"
+                          >
+                            <p className="font-semibold text-slate-900">{n.resumo}</p>
+                            <p className="mt-0.5 text-[11px] text-slate-500">
+                              {n.clienteNome} · {formatarData(n.paidAt)}
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             {isOwner ? (
               <a
                 href={
@@ -677,7 +977,7 @@ function AdminDashboard() {
             ) : null}
             <button
               type="button"
-              onClick={() => session && carregar(session)}
+              onClick={() => session && carregar(session, periodo)}
               className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50"
             >
               Atualizar
@@ -693,7 +993,52 @@ function AdminDashboard() {
         </div>
       </header>
 
+      {ownerBackupSession && !isOwner ? (
+        <div className="border-b border-indigo-200 bg-indigo-600 text-white">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm">
+            <span>
+              Modo visualização · Você está no painel de{" "}
+              <strong>{currentUser?.nome || "Vendedor"}</strong> ({currentUser?.email})
+            </span>
+            <button
+              type="button"
+              onClick={voltarAoMeuAdmin}
+              className="rounded-lg bg-white px-3 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-50"
+            >
+              Voltar ao meu Admin
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       <main className="mx-auto max-w-7xl px-4 py-6">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+              Período das operações ({labelAdminPeriod(periodo)})
+            </p>
+            <p className="text-[11px] text-slate-400">
+              Faturamento e comissões contabilizam apenas pagamentos Pix confirmados (horário de
+              Brasília).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+            {ADMIN_PERIOD_OPTIONS.map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                onClick={() => setPeriodo(opt.key)}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                  periodo === opt.key
+                    ? "bg-[#00995D] text-white shadow-sm"
+                    : "text-slate-600 hover:bg-white hover:text-slate-900"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
         {erro ? (
           <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {erro}
@@ -728,32 +1073,57 @@ function AdminDashboard() {
         {isOwner ? (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-8">
             {[
-              { l: "Solicitações", v: stats?.totalPreviews ?? "—", sub: `${stats?.previewsHoje ?? 0} hoje` },
-              { l: "Pendentes", v: stats?.pendentes ?? "—", sub: `${stats?.pagamentosPendentes ?? 0} Pix pend.` },
-              { l: "Pagos", v: stats?.pagos ?? "—", sub: `${stats?.conversaoPct ?? 0}% conv.` },
-              { l: "Concluídos", v: stats?.concluidos ?? "—", sub: "PDF entregue" },
-              { l: "Cancelados", v: stats?.cancelados ?? 0, sub: `${stats?.pagamentosFalhos ?? 0} Pix exp./falha` },
               {
-                l: "Sessões",
-                v: stats?.sessoesRastreadas ?? "—",
-                sub: `${stats?.sessoesInativas ?? 0} inativas >30m`,
+                l: "Vendido bruto hoje",
+                v: stats ? formatarPreco(stats.vendidoBrutoHoje ?? stats.faturamentoHoje) : "—",
+                sub: `${stats?.vendasPagasHojeQtd ?? 0} Pix confirmado(s)`,
+                accent: "text-[#00995D]",
               },
               {
-                l: "Faturamento",
+                l: `Faturamento (${labelAdminPeriod(periodo)})`,
                 v: stats ? formatarPreco(stats.faturamentoBruto) : "—",
-                sub: stats ? `hoje ${formatarPreco(stats.faturamentoHoje)}` : "",
+                sub: `${stats?.pedidosPixPagos ?? 0} Pix pago(s)`,
+              },
+              {
+                l: "Comissão equipe",
+                v: stats ? formatarPreco(stats.comissaoValor ?? 0) : "—",
+                sub: stats ? `Hoje ${formatarPreco(stats.comissaoHojeValor ?? 0)}` : "",
+                accent: "text-amber-700",
+              },
+              {
+                l: "Seu líquido",
+                v: stats ? formatarPreco(stats.faturamentoLiquido) : "—",
+                sub: stats ? `Hoje ${formatarPreco(stats.liquidoHoje ?? 0)}` : "",
+                accent: "text-emerald-800",
+              },
+              {
+                l: "Solicitações",
+                v: stats?.totalPreviews ?? "—",
+                sub: `${stats?.previewsHoje ?? 0} hoje`,
+              },
+              {
+                l: "Pendentes",
+                v: stats?.pendentes ?? "—",
+                sub: `${stats?.pagamentosPendentes ?? 0} Pix pend.`,
+              },
+              {
+                l: "Pagos (Pix)",
+                v: stats?.pagos ?? "—",
+                sub: `${stats?.conversaoPct ?? 0}% conv.`,
               },
               {
                 l: "Ticket médio",
                 v: stats ? formatarPreco(stats.ticketMedio) : "—",
-                sub: `${stats?.pedidosPixPagos ?? 0} Pix pagos`,
+                sub: `${stats?.cancelados ?? 0} cancel. / ${stats?.pagamentosFalhos ?? 0} falha`,
               },
             ].map((c) => (
               <div key={c.l} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
                   {c.l}
                 </p>
-                <p className="mt-1 text-2xl font-bold tabular-nums tracking-tight">
+                <p
+                  className={`mt-1 text-2xl font-bold tabular-nums tracking-tight ${c.accent ?? "text-slate-900"}`}
+                >
                   {loadingDash ? "…" : c.v}
                 </p>
                 {c.sub ? <p className="mt-0.5 text-xs text-slate-500">{c.sub}</p> : null}
@@ -763,12 +1133,22 @@ function AdminDashboard() {
         ) : (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
             {[
-              { l: "Meus clientes", v: stats?.totalPreviews ?? "—", sub: `${stats?.previewsHoje ?? 0} hoje` },
-              { l: "Vendas pagas", v: stats?.pagos ?? "—", sub: `${stats?.conversaoPct ?? 0}% conv.` },
               {
-                l: "Faturamento pago",
+                l: "Vendido bruto hoje",
+                v: stats ? formatarPreco(stats.vendidoBrutoHoje ?? stats.faturamentoHoje) : "—",
+                sub: `${stats?.vendasPagasHojeQtd ?? 0} Pix confirmado(s)`,
+                accent: "text-[#00995D]",
+              },
+              {
+                l: `Sua comissão (${currentUser?.comissaoPct ?? 0}%)`,
+                v: stats ? formatarPreco(stats.comissaoValor ?? 0) : "—",
+                sub: stats ? `Hoje ${formatarPreco(stats.comissaoHojeValor ?? 0)}` : "",
+                accent: "text-amber-700",
+              },
+              {
+                l: `Vendido (${labelAdminPeriod(periodo)})`,
                 v: stats ? formatarPreco(stats.faturamentoBruto) : "—",
-                sub: stats ? `hoje ${formatarPreco(stats.faturamentoHoje)}` : "",
+                sub: `${stats?.pagos ?? 0} Pix pago(s)`,
               },
               {
                 l: "Pendentes",
@@ -776,9 +1156,9 @@ function AdminDashboard() {
                 sub: `${stats?.pagamentosPendentes ?? 0} Pix aguard.`,
               },
               {
-                l: "Minha comissão",
-                v: stats ? formatarPreco(stats.comissaoValor ?? 0) : "—",
-                sub: `${currentUser?.comissaoPct ?? 0}% sobre pagos`,
+                l: "Meus clientes",
+                v: stats?.totalPreviews ?? "—",
+                sub: `${stats?.previewsHoje ?? 0} hoje`,
               },
               {
                 l: "Links pagos",
@@ -790,7 +1170,9 @@ function AdminDashboard() {
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
                   {c.l}
                 </p>
-                <p className="mt-1 text-2xl font-bold tabular-nums tracking-tight">
+                <p
+                  className={`mt-1 text-2xl font-bold tabular-nums tracking-tight ${c.accent ?? "text-slate-900"}`}
+                >
                   {loadingDash ? "…" : c.v}
                 </p>
                 {c.sub ? <p className="mt-0.5 text-xs text-slate-500">{c.sub}</p> : null}
@@ -798,6 +1180,60 @@ function AdminDashboard() {
             ))}
           </div>
         )}
+
+        <section className="mt-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Ranking dos vendedores</h2>
+              <p className="text-xs text-slate-500">
+                Classificação baseada apenas em pagamentos Pix confirmados ({labelAdminPeriod(periodo)}).
+              </p>
+            </div>
+          </div>
+          {rankingVendedores.length === 0 ? (
+            <p className="mt-3 text-xs text-slate-400">Nenhum vendedor cadastrado ainda.</p>
+          ) : (
+            <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {rankingVendedores.map((row) => (
+                <div
+                  key={row.id}
+                  className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 ${
+                    row.isCurrentUser
+                      ? "border-[#00995D]/50 bg-emerald-50/70"
+                      : "border-slate-200 bg-slate-50/60"
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-bold tabular-nums ${rankBadgeClass(row.posicao)}`}
+                    >
+                      #{row.posicao}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-slate-900">
+                        {row.nome}
+                        {row.isCurrentUser ? (
+                          <span className="ml-1.5 rounded-full bg-[#00995D] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                            Você
+                          </span>
+                        ) : null}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {row.vendasPagasQtd} Pix pago(s) · Hoje{" "}
+                        <strong>{formatarPreco(row.vendidoBrutoHoje)}</strong>
+                      </p>
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right tabular-nums">
+                    <p className="text-sm font-bold text-[#00995D]">
+                      {formatarPreco(row.vendasPagasTotal)}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
 
         {charts ? (
           <div className="mt-4 grid gap-4 lg:grid-cols-2">
@@ -1015,7 +1451,14 @@ function AdminDashboard() {
           <FormularioLinkPagamento session={session} isOwner={isOwner} />
         ) : null}
 
-        {isOwner && tab === "equipe" && session ? <AdminTeamGateway session={session} /> : null}
+        {isOwner && tab === "equipe" && session ? (
+          <AdminTeamGateway
+            session={session}
+            periodo={periodo}
+            onPeriodoChange={setPeriodo}
+            onEntrarComoVendedor={entrarComoVendedor}
+          />
+        ) : null}
 
         {isOwner && tab === "cid" && session ? <AdminCidManager session={session} /> : null}
 
@@ -1164,16 +1607,14 @@ function AdminDashboard() {
                                     Zap
                                   </a>
                                 ) : null}
-                                {isOwner ? (
-                                  <button
-                                    type="button"
-                                    disabled={busyId === s.id}
-                                    onClick={() => excluirLead(s.id, s.paciente)}
-                                    className="rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100 disabled:opacity-40"
-                                  >
-                                    Excluir
-                                  </button>
-                                ) : null}
+                                <button
+                                  type="button"
+                                  disabled={busyId === s.id}
+                                  onClick={() => excluirLead(s.id, s.paciente)}
+                                  className="rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100 disabled:opacity-40"
+                                >
+                                  Excluir
+                                </button>
                               </div>
                             </td>
                           </tr>
@@ -2586,7 +3027,8 @@ function FormularioManual({
                 Gerar com marca d'água (prévia)
               </strong>
               <span className="mt-0.5 block text-xs text-slate-600">
-                Marcado: baixa PNG com “Prévia · Não válido”. Desmarcado: PDF entregável.
+                Marcado: baixa PNG com “Prévia · Não válido”. Desmarcado: PDF entregável. Em ambos os
+                casos, o cliente fica como <strong>Pendente</strong> até o Pix ser confirmado.
               </span>
             </span>
           </button>

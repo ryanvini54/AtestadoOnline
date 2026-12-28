@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Loader2, QrCode, Search } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {
+  QrCodeIllustration,
   VerificationPortalFooter,
   VerificationPortalHeader,
   VerificationResultView,
@@ -19,7 +19,8 @@ export const Route = createFileRoute("/validar/")({
       { title: "Verificar Documento | Meu Atestado" },
       {
         name: "description",
-        content: "Consulte a autenticidade, integridade e status de documentos emitidos pelo Meu Atestado.",
+        content:
+          "Consulte a autenticidade, integridade e status de documentos emitidos pelo Meu Atestado.",
       },
       { name: "robots", content: "noindex, nofollow" },
       { name: "referrer", content: "no-referrer" },
@@ -78,87 +79,90 @@ function ValidarLookupPage() {
     setCodigo("");
   }
 
-  return (
-    <div className="flex min-h-screen flex-col bg-slate-50 font-sans text-slate-900">
-      <VerificationPortalHeader />
+  const isResultMode = loading || Boolean(resultado);
 
-      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-8 sm:py-12">
+  return (
+    <div className="vp-shell">
+      <VerificationPortalHeader isResultMode={isResultMode} />
+
+      <main className="vp-main">
+        <h1 className="vp-page-heading">
+          {isResultMode ? "Resultado da Validação" : "Consultar Documentos"}
+        </h1>
+
         {loading ? (
-          <div
-            role="status"
-            aria-live="polite"
-            className="flex flex-col items-center justify-center rounded-3xl border border-slate-200 bg-white px-6 py-16 text-center shadow-xl"
-          >
-            <Loader2 size={42} className="animate-spin text-[#007A4A]" />
-            <h2 className="mt-4 text-xl font-bold text-slate-900">
-              Consultando autenticidade do documento…
-            </h2>
-            <p className="mt-2 max-w-md text-sm text-slate-500">
-              Verificando registro, integridade SHA-256 e status de revogação no servidor.
-            </p>
+          <div className="vp-loading-card" role="status" aria-live="polite">
+            <div className="vp-spinner" aria-hidden="true" />
+            <div className="vp-loading-title">Consultando documento…</div>
+            <div className="vp-loading-sub">
+              Verificando código de validação, integridade SHA-256 e status de revogação no
+              servidor do Meu Atestado.
+            </div>
           </div>
         ) : resultado ? (
           <VerificationResultView result={resultado} onNewSearch={novaConsulta} />
         ) : (
-          <div className="grid gap-6 rounded-3xl border border-slate-200 bg-white p-6 shadow-xl sm:p-8 lg:grid-cols-12">
-            <form onSubmit={onSubmit} className="space-y-4 lg:col-span-7">
+          <div className="vp-card">
+            <div className="vp-consulta-grid">
               <div>
-                <span className="inline-flex rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#007A4A]">
-                  Consulta Pública
-                </span>
-                <h2 className="mt-2 text-2xl font-extrabold text-slate-900">
-                  Verificar documento emitido
+                <h2 className="vp-green-heading">
+                  Consulte documentos através do Código de Validação
                 </h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  Informe o código do documento (ex: <code>MA-2026-XXXXXXXX</code>) ou o token
-                  presente no QR Code para conferir status, emissor e integridade.
-                </p>
+                <form onSubmit={onSubmit}>
+                  <label htmlFor="codigo-validacao" className="vp-label">
+                    Código de Validação <span className="vp-req-star">*</span>
+                  </label>
+                  <input
+                    id="codigo-validacao"
+                    type="text"
+                    className="vp-input"
+                    placeholder="MA-2026-XXXXXXXX"
+                    required
+                    autoComplete="off"
+                    value={codigo}
+                    onChange={(e) => setCodigo(e.target.value)}
+                  />
+                  <p className="vp-helper">
+                    Você também pode colar o token presente na URL do QR Code.
+                  </p>
+                  <div>
+                    <button type="submit" className="vp-btn-pill">
+                      Consultar
+                    </button>
+                  </div>
+                </form>
               </div>
 
               <div>
-                <label htmlFor="codigo-validacao" className="block text-sm font-semibold text-slate-700">
-                  Código de Validação <span className="text-red-600">*</span>
-                </label>
-                <input
-                  id="codigo-validacao"
-                  type="text"
-                  required
-                  autoComplete="off"
-                  value={codigo}
-                  onChange={(e) => setCodigo(e.target.value)}
-                  placeholder="MA-2026-A1B2C3D4 ou token do QR Code"
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-4 py-3 font-mono text-sm text-slate-900 outline-none focus:border-[#007A4A] focus:ring-2 focus:ring-[#007A4A]/20"
-                />
-              </div>
-
-              <button
-                type="submit"
-                className="inline-flex items-center gap-2 rounded-full bg-[#007A4A] px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#00613b]"
-              >
-                <Search size={16} />
-                Consultar
-              </button>
-            </form>
-
-            <aside className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-slate-50 p-5 lg:col-span-5">
-              <div>
-                <div className="flex items-center gap-2 text-sm font-bold text-slate-800">
-                  <QrCode size={18} className="text-[#007A4A]" />
-                  Onde encontrar?
+                <h2 className="vp-green-heading">Onde encontrar?</h2>
+                <p className="vp-guide-sub">Próximo ao QR Code no canto superior direito do PDF</p>
+                <div
+                  className="vp-qr-guide"
+                  aria-label="Exemplo ilustrativo de localização do código próximo ao QR Code"
+                >
+                  <QrCodeIllustration size={104} />
+                  <div className="vp-qr-caption-wrap">
+                    <span>Código: MA-2026-XXXXXXXX</span>
+                    <svg
+                      className="vp-red-oval"
+                      viewBox="0 0 180 32"
+                      preserveAspectRatio="none"
+                      aria-hidden="true"
+                    >
+                      <ellipse
+                        cx="90"
+                        cy="16"
+                        rx="87"
+                        ry="13"
+                        fill="none"
+                        stroke="#E53E3E"
+                        strokeWidth="2.2"
+                      />
+                    </svg>
+                  </div>
                 </div>
-                <p className="mt-2 text-xs leading-relaxed text-slate-600">
-                  Aponte a câmera do celular para o <strong>QR Code</strong> no canto superior
-                  direito do PDF emitido para abrir a verificação automaticamente, ou digite o
-                  código de documento exibido nesta página.
-                </p>
               </div>
-              <div className="mt-4 rounded-xl border border-dashed border-slate-300 bg-white p-4 text-center">
-                <QrCode size={56} className="mx-auto text-slate-700" aria-hidden />
-                <span className="mt-2 block font-mono text-[11px] font-semibold text-slate-500">
-                  /validar/&lt;token&gt;
-                </span>
-              </div>
-            </aside>
+            </div>
           </div>
         )}
       </main>

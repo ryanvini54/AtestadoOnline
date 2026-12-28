@@ -12,6 +12,7 @@ import {
 import QRCode from "qrcode";
 import { TEMPLATE_PDF_B64 } from "./atestado-template.ts";
 import { TEMPLATE_OUTROS_PDF_B64 } from "./atestado-template-outros.ts";
+import { HOSPITAL_LOGOS_GRAY_B64 } from "./hospital-logos-b64.ts";
 import { textoDoencaNoAtestado } from "./cid-categorias.ts";
 import { getHospitalById, type Hospital } from "./hospitais.ts";
 import { medicoParaHospital, formatarCrmMedico } from "./medico-atestado.ts";
@@ -227,6 +228,13 @@ async function carregarLogoHospital(hospital: Hospital): Promise<Uint8Array> {
   const gray = colored.replace(/\.png$/i, "-gray.png");
   const candidates = [gray, colored];
 
+  // 1) Fonte principal embutida no bundle (funciona 100% no Vercel serverless sem filesystem/fetch)
+  for (const rel of candidates) {
+    const embedded = HOSPITAL_LOGOS_GRAY_B64[rel];
+    if (embedded) return b64ToBytes(embedded);
+  }
+
+  // 2) Fallback local (public/)
   for (const rel of candidates) {
     try {
       return new Uint8Array(await readFile(path.join(process.cwd(), "public", rel)));
@@ -235,7 +243,7 @@ async function carregarLogoHospital(hospital: Hospital): Promise<Uint8Array> {
     }
   }
 
-  // No Vercel o filesystem pode não ter /public — busca via URL pública
+  // 3) Fallback remoto
   for (const rel of candidates) {
     try {
       const res = await fetch(`${appOrigin()}/${rel}`);

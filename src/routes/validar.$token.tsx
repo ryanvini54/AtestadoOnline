@@ -17,7 +17,8 @@ export const Route = createFileRoute("/validar/$token")({
       { title: "Verificação de Documento | Meu Atestado" },
       {
         name: "description",
-        content: "Verifique a autenticidade, integridade e status de documento emitido pelo Meu Atestado.",
+        content:
+          "Verifique a autenticidade, integridade e status de documento emitido pelo Meu Atestado.",
       },
       { name: "robots", content: "noindex, nofollow" },
       { name: "referrer", content: "no-referrer" },
@@ -31,9 +32,10 @@ function ValidarTokenPage() {
   const result = Route.useLoaderData();
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-50 font-sans text-slate-900">
-      <VerificationPortalHeader />
-      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-8 sm:py-12">
+    <div className="vp-shell">
+      <VerificationPortalHeader isResultMode />
+      <main className="vp-main">
+        <h1 className="vp-page-heading">Resultado da Validação</h1>
         <VerificationResultView result={result} />
       </main>
       <VerificationPortalFooter />

@@ -3,10 +3,12 @@ import {
   adminAtualizarMembroEquipe,
   adminCriarMembroEquipe,
   adminDetalhesVendasMembro,
+  adminEntrarComoVendedor,
   adminExcluirMembroEquipe,
   adminListarEquipeGateway,
   type GatewayMemberRow,
 } from "@/lib/admin-users.functions";
+import { ADMIN_PERIOD_OPTIONS, type AdminPeriodKey } from "@/lib/admin-period";
 import { formatarPreco } from "@/lib/precos-atestado";
 
 type GatewayData = Extract<
@@ -34,9 +36,31 @@ function fmtData(iso?: string | null) {
   }
 }
 
-export function AdminTeamGateway({ session }: { session: string }) {
+function rankBadgeClass(pos: number) {
+  if (pos === 1) return "bg-amber-100 text-amber-900 border-amber-300";
+  if (pos === 2) return "bg-slate-200 text-slate-800 border-slate-300";
+  if (pos === 3) return "bg-orange-100 text-orange-900 border-orange-300";
+  return "bg-slate-100 text-slate-600 border-slate-200";
+}
+
+export function AdminTeamGateway({
+  session,
+  periodo: periodoProp,
+  onPeriodoChange,
+  onEntrarComoVendedor,
+}: {
+  session: string;
+  periodo?: AdminPeriodKey;
+  onPeriodoChange?: (periodo: AdminPeriodKey) => void;
+  onEntrarComoVendedor?: (sellerSession: string, sellerNome: string) => void;
+}) {
   const [data, setData] = useState<GatewayData | null>(null);
-  const [periodoDias, setPeriodoDias] = useState<number>(0);
+  const [localPeriodo, setLocalPeriodo] = useState<AdminPeriodKey>("all");
+  const periodo = periodoProp ?? localPeriodo;
+  const setPeriodo = (p: AdminPeriodKey) => {
+    setLocalPeriodo(p);
+    onPeriodoChange?.(p);
+  };
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [erro, setErro] = useState("");
@@ -66,14 +90,14 @@ export function AdminTeamGateway({ session }: { session: string }) {
     setLoading(true);
     setErro("");
     try {
-      const res = await adminListarEquipeGateway({ data: { session, periodoDias } });
+      const res = await adminListarEquipeGateway({ data: { session, periodo } });
       if (res.success) setData(res);
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Erro ao carregar equipe.");
     } finally {
       setLoading(false);
     }
-  }, [session, periodoDias]);
+  }, [session, periodo]);
 
   useEffect(() => {
     void carregar();
@@ -225,6 +249,28 @@ export function AdminTeamGateway({ session }: { session: string }) {
     }
   }
 
+  async function entrarNoPainel(m: GatewayMemberRow) {
+    setBusy(true);
+    setErro("");
+    setOk("");
+    try {
+      const res = await adminEntrarComoVendedor({ data: { session, userId: m.id } });
+      if (!res.success) {
+        setErro(res.message);
+        return;
+      }
+      if (onEntrarComoVendedor) {
+        onEntrarComoVendedor(res.session, res.user.nome);
+      } else {
+        setOk(`Sessão de ${res.user.nome} gerada.`);
+      }
+    } catch (err) {
+      setErro(err instanceof Error ? err.message : "Erro ao acessar painel do vendedor.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function copiarAcesso(m: GatewayMemberRow) {
     const loginUrl =
       typeof window !== "undefined"
@@ -257,17 +303,22 @@ export function AdminTeamGateway({ session }: { session: string }) {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={periodoDias}
-            onChange={(e) => setPeriodoDias(Number(e.target.value))}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700"
-          >
-            <option value={0}>Todo o período</option>
-            <option value={1}>Últimas 24h</option>
-            <option value={7}>Últimos 7 dias</option>
-            <option value={30}>Últimos 30 dias</option>
-            <option value={90}>Últimos 90 dias</option>
-          </select>
+          <div className="flex flex-wrap items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+            {ADMIN_PERIOD_OPTIONS.map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                onClick={() => setPeriodo(opt.key)}
+                className={`rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
+                  periodo === opt.key
+                    ? "bg-[#00995D] text-white shadow-sm"
+                    : "text-slate-600 hover:bg-white hover:text-slate-900"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
           <button
             type="button"
             disabled={loading}
@@ -293,35 +344,38 @@ export function AdminTeamGateway({ session }: { session: string }) {
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         {[
           {
-            label: "Vendedores ativos",
-            value: totais ? `${totais.vendedoresAtivos} / ${totais.vendedoresTotal}` : "—",
-            sub: "Logins liberados",
+            label: "Vendido bruto hoje",
+            value: totais ? formatarPreco(totais.totalGeralVendidoHoje) : "—",
+            sub: totais
+              ? `Equipe ${formatarPreco(totais.totalEquipeVendidoHoje)} · Pix pago`
+              : "Pix confirmado hoje",
+            accent: "text-[#00995D]",
           },
           {
-            label: "Vendido pela equipe",
+            label: "Vendido equipe (Pix)",
             value: totais ? formatarPreco(totais.totalEquipeVendido) : "—",
-            sub: `${totais?.totalEquipeVendasQtd ?? 0} venda(s) paga(s)`,
-            accent: "text-[#00995D]",
+            sub: `${totais?.totalEquipeVendasQtd ?? 0} Pix confirmado(s)`,
+            accent: "text-emerald-700",
           },
           {
             label: "Comissões (Repasse)",
             value: totais ? formatarPreco(totais.totalEquipeComissoes) : "—",
-            sub: "Total devido aos vendedores",
+            sub: totais ? `Hoje ${formatarPreco(totais.totalEquipeComissoesHoje)}` : "Total devido",
             accent: "text-amber-700",
           },
           {
             label: "Seu líquido (Equipe)",
             value: totais ? formatarPreco(totais.totalEquipeLiquido) : "—",
             sub: "Após comissões",
-            accent: "text-emerald-800",
+            accent: "text-emerald-900",
           },
           {
-            label: "Pendentes (Equipe)",
+            label: "Pendentes (Aguard. Pix)",
             value: totais ? formatarPreco(totais.totalEquipePendentesTotal) : "—",
-            sub: "Aguardando pagamento",
+            sub: "Manuais e Pix não pagos",
           },
           {
-            label: "Total geral plataforma",
+            label: "Total geral (Pix)",
             value: totais ? formatarPreco(totais.totalGeralVendido) : "—",
             sub: `Direto + equipe (${totais?.totalGeralVendasQtd ?? 0})`,
           },
@@ -408,23 +462,25 @@ export function AdminTeamGateway({ session }: { session: string }) {
 
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="border-b border-slate-100 px-5 py-3">
-          <h3 className="text-sm font-bold text-slate-900">Desempenho por pessoa (Gateway)</h3>
+          <h3 className="text-sm font-bold text-slate-900">Ranking &amp; Desempenho por pessoa (Pix confirmado)</h3>
           <p className="text-xs text-slate-500">
-            Ranking real de vendas Pix (links pagos) + atestados manuais pagos.
+            Somente pagamentos <strong>Pix confirmados</strong> entram no faturamento e nas
+            comissões. Documentos manuais ficam como <strong>Pendentes</strong> até a confirmação do
+            Pix.
           </p>
         </div>
         <div className="overflow-x-auto">
           <table className="min-w-full text-left text-sm">
             <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-4 py-3 font-semibold">Pessoa</th>
+                <th className="px-4 py-3 font-semibold">Rank / Pessoa</th>
                 <th className="px-4 py-3 font-semibold">Status</th>
-                <th className="px-4 py-3 font-semibold">Vendas pagas</th>
+                <th className="px-4 py-3 font-semibold">Vendido bruto hoje</th>
+                <th className="px-4 py-3 font-semibold">Vendido período (Pix)</th>
                 <th className="px-4 py-3 font-semibold">Pendente</th>
                 <th className="px-4 py-3 font-semibold">Links / Manuais</th>
                 <th className="px-4 py-3 font-semibold">Comissão</th>
                 <th className="px-4 py-3 font-semibold">Seu líquido</th>
-                <th className="px-4 py-3 font-semibold">Ticket / Conv.</th>
                 <th className="px-4 py-3 font-semibold">Ações</th>
               </tr>
             </thead>
@@ -439,10 +495,19 @@ export function AdminTeamGateway({ session }: { session: string }) {
                 data?.membros.map((m) => (
                   <tr key={m.id} className="border-t border-slate-100 hover:bg-slate-50/70">
                     <td className="px-4 py-3">
-                      <div className="font-semibold text-slate-900">{m.nome}</div>
-                      <div className="text-xs text-slate-500">{m.email}</div>
-                      <div className="text-[11px] text-slate-400">
-                        Último acesso: {fmtData(m.ultimoLoginEm)}
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[11px] font-bold tabular-nums ${rankBadgeClass(m.posicao)}`}
+                        >
+                          #{m.posicao}
+                        </span>
+                        <div>
+                          <div className="font-semibold text-slate-900">{m.nome}</div>
+                          <div className="text-xs text-slate-500">{m.email}</div>
+                          <div className="text-[11px] text-slate-400">
+                            Último acesso: {fmtData(m.ultimoLoginEm)}
+                          </div>
+                        </div>
                       </div>
                     </td>
                     <td className="px-4 py-3">
@@ -458,11 +523,18 @@ export function AdminTeamGateway({ session }: { session: string }) {
                     </td>
                     <td className="px-4 py-3 tabular-nums">
                       <div className="font-bold text-[#00995D]">
+                        {formatarPreco(m.vendidoBrutoHoje)}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {m.vendasPagasHojeQtd} Pix hoje
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 tabular-nums">
+                      <div className="font-bold text-slate-900">
                         {formatarPreco(m.vendasPagasTotal)}
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        {m.vendasPagasQtd} paga(s) · Pix {formatarPreco(m.receitaPix)} · Man.{" "}
-                        {formatarPreco(m.receitaManual)}
+                        {m.vendasPagasQtd} pago(s) · {m.conversaoPct}% conv.
                       </div>
                     </td>
                     <td className="px-4 py-3 tabular-nums">
@@ -476,25 +548,40 @@ export function AdminTeamGateway({ session }: { session: string }) {
                         Links: <strong>{m.linksPagosQtd}</strong>/{m.linksGeradosQtd}
                       </div>
                       <div>
-                        Manuais: <strong>{m.manuaisCriadosQtd}</strong> · Conv.:{" "}
-                        {m.convitesCriadosQtd}
+                        Manuais: <strong>{m.manuaisCriadosQtd}</strong> (pend.)
                       </div>
                     </td>
                     <td className="px-4 py-3 tabular-nums">
                       <div className="font-medium text-amber-800">
-                        {formatarPreco(m.comissaoValor)}
+                        {m.comissaoPct}% · {formatarPreco(m.comissaoValor)}
                       </div>
-                      <div className="text-[11px] text-slate-500">{m.comissaoPct}%</div>
+                      <div className="text-[11px] text-slate-500">
+                        Hoje {formatarPreco(m.comissaoHojeValor)}
+                      </div>
                     </td>
                     <td className="px-4 py-3 font-bold tabular-nums text-emerald-900">
-                      {formatarPreco(m.liquidoPlataforma)}
-                    </td>
-                    <td className="px-4 py-3 text-xs tabular-nums text-slate-700">
-                      <div>{formatarPreco(m.ticketMedio)}</div>
-                      <div className="text-[11px] text-slate-500">{m.conversaoPct}% conv.</div>
+                      <div>{formatarPreco(m.liquidoPlataforma)}</div>
+                      <div className="text-[11px] font-normal text-slate-500">
+                        Ticket {formatarPreco(m.ticketMedio)}
+                      </div>
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-1">
+                        {onEntrarComoVendedor ? (
+                          <button
+                            type="button"
+                            disabled={busy || !m.ativo}
+                            onClick={() => void entrarNoPainel(m)}
+                            title={
+                              m.ativo
+                                ? "Entrar diretamente no painel deste vendedor"
+                                : "Reative o vendedor para acessar o painel"
+                            }
+                            className="rounded-md bg-indigo-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-40"
+                          >
+                            Entrar no painel
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           onClick={() => void abrirDetalhes(m)}
@@ -550,12 +637,19 @@ export function AdminTeamGateway({ session }: { session: string }) {
                     </span>
                   </td>
                   <td className="px-4 py-3 tabular-nums">
+                    <div className="font-bold text-[#00995D]">
+                      {formatarPreco(data.direto.vendidoBrutoHoje)}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      {data.direto.vendasPagasHojeQtd} Pix hoje
+                    </div>
+                  </td>
+                  <td className="px-4 py-3 tabular-nums">
                     <div className="font-bold text-slate-900">
                       {formatarPreco(data.direto.vendasPagasTotal)}
                     </div>
                     <div className="text-[11px] text-slate-500">
-                      {data.direto.vendasPagasQtd} paga(s) · Pix{" "}
-                      {formatarPreco(data.direto.receitaPix)}
+                      {data.direto.vendasPagasQtd} Pix pago(s)
                     </div>
                   </td>
                   <td className="px-4 py-3 tabular-nums text-xs text-slate-600">
@@ -566,10 +660,10 @@ export function AdminTeamGateway({ session }: { session: string }) {
                   </td>
                   <td className="px-4 py-3 text-xs text-slate-400">—</td>
                   <td className="px-4 py-3 font-bold tabular-nums text-slate-900">
-                    {formatarPreco(data.direto.liquidoPlataforma)}
-                  </td>
-                  <td className="px-4 py-3 text-xs tabular-nums text-slate-600">
-                    {formatarPreco(data.direto.ticketMedio)}
+                    <div>{formatarPreco(data.direto.liquidoPlataforma)}</div>
+                    <div className="text-[11px] font-normal text-slate-500">
+                      Ticket {formatarPreco(data.direto.ticketMedio)}
+                    </div>
                   </td>
                   <td className="px-4 py-3">
                     <button

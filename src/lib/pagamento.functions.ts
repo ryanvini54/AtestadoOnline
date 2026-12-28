@@ -27,6 +27,7 @@ import {
 } from "./admin-store.ts";
 import { buildAtestadoPdfBytes } from "./atestado-pdf.ts";
 import { emitirEventoCore } from "./integration-events.ts";
+import { registrarNotificacaoPixAprovado } from "./payment-notification.ts";
 import { isVerifiedPaidTransaction } from "./payment-webhook-security.ts";
 import { validateCpfFormatAndDigits } from "./cpf-validation.ts";
 import { reconcileVerifiedPaymentToX1Sale } from "./x1-sales-store.ts";
@@ -130,6 +131,13 @@ async function confirmarPagamentoViaProvedor(
       netAmount: net,
     });
     if (!updated) return null;
+
+    await registrarNotificacaoPixAprovado({
+      orderId: updated.orderId,
+      amount: updated.amount,
+      vendedorNome: updated.criadoPorNome,
+      clienteNome: updated.customer.name,
+    });
 
     try {
       if (updated.solicitacaoId) {
