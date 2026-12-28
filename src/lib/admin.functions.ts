@@ -29,6 +29,13 @@ import { CID_REGEX, normalizarCid } from "./cid-opcoes.ts";
 import { textoDoencaNoAtestado } from "./cid-categorias.ts";
 import { medicoParaHospital, formatarCrmMedico } from "./medico-atestado.ts";
 import { buscarValidacao, revogarDocumento, salvarValidacao } from "./validacao-store.ts";
+import {
+  enviarPushParaAdmin,
+  getOrCreateVapidKeys,
+  listarAdminPushSubscriptions,
+  removerAdminPushSubscription,
+  salvarAdminPushSubscription,
+} from "./admin-push-store.ts";
 import { addDiasIso } from "./funnel-utils.ts";
 import { formatarPreco, precoPorDias } from "./precos-atestado.ts";
 import { hasDurableRedis, redisEnvDebug } from "./redis.ts";
@@ -679,6 +686,86 @@ export const adminListarNotificacoesPix = createServerFn({ method: "POST" })
     return {
       success: true as const,
       notificacoes: notificacoes.slice(0, 25),
+    };
+  });
+
+export const adminObterPushConfig = createServerFn({ method: "POST" })
+  .validator((d: unknown) => z.object({ session: z.string().min(1) }).parse(d))
+  .handler(async ({ data }) => {
+    exigirSessao(data.session);
+    const [vapid, subs] = await Promise.all([
+      getOrCreateVapidKeys(),
+      listarAdminPushSubscriptions(),
+    ]);
+    return {
+      success: true as const,
+      publicKey: vapid.publicKey,
+      subscriptionsCount: subs.length,
+    };
+  });
+
+export const adminRegistrarPushSubscription = createServerFn({ method: "POST" })
+  .validator((d: unknown) =>
+    z
+      .object({
+        session: z.string().min(1),
+        subscription: z.object({
+          endpoint: z.string().url(),
+          expirationTime: z.number().nullable().optional(),
+          keys: z.object({
+            p256dh: z.string().min(1),
+            auth: z.string().min(1),
+          }),
+        }),
+        userAgent: z.string().optional(),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }) => {
+    exigirSessao(data.session);
+    const list = await salvarAdminPushSubscription({
+      endpoint: data.subscription.endpoint,
+      expirationTime: data.subscription.expirationTime ?? null,
+      keys: data.subscription.keys,
+      userAgent: data.userAgent,
+    });
+    return {
+      success: true as const,
+      subscriptionsCount: list.length,
+    };
+  });
+
+export const adminRemoverPushSubscription = createServerFn({ method: "POST" })
+  .validator((d: unknown) =>
+    z
+      .object({
+        session: z.string().min(1),
+        endpoint: z.string().url(),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }) => {
+    exigirSessao(data.session);
+    const remaining = await removerAdminPushSubscription(data.endpoint);
+    return {
+      success: true as const,
+      subscriptionsCount: remaining,
+    };
+  });
+
+export const adminEnviarNotificacaoTeste = createServerFn({ method: "POST" })
+  .validator((d: unknown) => z.object({ session: z.string().min(1) }).parse(d))
+  .handler(async ({ data }) => {
+    exigirSessao(data.session);
+    const result = await enviarPushParaAdmin({
+      title: "Venda aprovada! (teste)",
+      body: "Você recebeu R$ 29,90 — Teste do painel",
+      url: "/MfcgzQhVNZkBWLL",
+      tag: `pix-test-${Date.now()}`,
+    });
+    return {
+      success: true as const,
+      ...result,
     };
   });
 

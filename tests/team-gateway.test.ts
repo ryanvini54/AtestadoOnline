@@ -23,6 +23,12 @@ import {
 } from "../src/lib/admin-users-store.ts";
 import { salvarLinkPagamento } from "../src/lib/link-pagamento-store.ts";
 import { salvarPagamento } from "../src/lib/pagamento-store.ts";
+import {
+  getOrCreateVapidKeys,
+  listarAdminPushSubscriptions,
+  removerAdminPushSubscription,
+  salvarAdminPushSubscription,
+} from "../src/lib/admin-push-store.ts";
 
 describe("Admin Team / Sub-admin Gateway", () => {
   const prevEnv = {
@@ -372,6 +378,47 @@ describe("Admin Team / Sub-admin Gateway", () => {
       else g.__meuatestadoPagamentos = prevPag;
       if (prevAdmin === undefined) delete g.__meuatestadoAdmin;
       else g.__meuatestadoAdmin = prevAdmin;
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("gera chaves VAPID e registra/remove inscrições Web Push do admin", async () => {
+    const origCwd = process.cwd();
+    const tmpDir = mkdtempSync(join(tmpdir(), "meuatestado-push-test-"));
+    const g = globalThis as Record<string, unknown>;
+    const prevVapid = g.__meuatestadoPushVapid;
+    const prevSubs = g.__meuatestadoPushSubs;
+
+    try {
+      process.chdir(tmpDir);
+      delete g.__meuatestadoPushVapid;
+      delete g.__meuatestadoPushSubs;
+
+      const v1 = await getOrCreateVapidKeys();
+      const v2 = await getOrCreateVapidKeys();
+      assert.ok(v1.publicKey.length > 20);
+      assert.ok(v1.privateKey.length > 20);
+      assert.equal(v1.publicKey, v2.publicKey);
+
+      await salvarAdminPushSubscription({
+        endpoint: "https://web.push.apple.com/test-sub-1",
+        keys: { p256dh: "p256dh_key", auth: "auth_key" },
+        userAgent: "iPhone Safari PWA",
+      });
+      const list1 = await listarAdminPushSubscriptions();
+      assert.equal(list1.length, 1);
+      assert.equal(list1[0]!.endpoint, "https://web.push.apple.com/test-sub-1");
+
+      const remaining = await removerAdminPushSubscription(
+        "https://web.push.apple.com/test-sub-1",
+      );
+      assert.equal(remaining, 0);
+    } finally {
+      process.chdir(origCwd);
+      if (prevVapid === undefined) delete g.__meuatestadoPushVapid;
+      else g.__meuatestadoPushVapid = prevVapid;
+      if (prevSubs === undefined) delete g.__meuatestadoPushSubs;
+      else g.__meuatestadoPushSubs = prevSubs;
       rmSync(tmpDir, { recursive: true, force: true });
     }
   });

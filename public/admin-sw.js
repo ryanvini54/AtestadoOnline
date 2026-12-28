@@ -9,9 +9,10 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("push", (event) => {
   let payload = {
-    title: "Pix aprovado · Meu Atestado",
-    body: "Nova venda confirmada.",
+    title: "Venda aprovada!",
+    body: "Você recebeu um novo pagamento Pix.",
     url: "/MfcgzQhVNZkBWLL",
+    tag: `ma-pix-${Date.now()}`,
   };
   if (event.data) {
     try {
@@ -27,6 +28,8 @@ self.addEventListener("push", (event) => {
       body: payload.body,
       icon: "/admin-icon-192.png",
       badge: "/admin-icon-192.png",
+      tag: payload.tag,
+      renotify: true,
       data: { url: payload.url || "/MfcgzQhVNZkBWLL" },
       requireInteraction: false,
       vibrate: [150, 80, 150],

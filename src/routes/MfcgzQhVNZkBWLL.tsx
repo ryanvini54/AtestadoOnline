@@ -14,12 +14,16 @@ import {
 import {
   adminCriarManual,
   adminDashboard,
+  adminEnviarNotificacaoTeste,
   adminExcluirLead,
   adminGerarPdfFinal,
   adminListarNotificacoesPix,
   adminLogin,
   adminMarcarStatus,
   adminObterCodigoValidacao,
+  adminObterPushConfig,
+  adminRegistrarPushSubscription,
+  adminRemoverPushSubscription,
   adminRevogarConsentimento,
   adminRevogarDocumento,
 } from "@/lib/admin.functions";
@@ -95,6 +99,17 @@ function rankBadgeClass(pos: number) {
   if (pos === 2) return "border-slate-300 bg-slate-200 text-slate-800";
   if (pos === 3) return "border-orange-300 bg-orange-100 text-orange-900";
   return "border-slate-200 bg-slate-100 text-slate-600";
+}
+
+function urlBase64ToUint8Array(base64String: string) {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
 }
 
 function playPixChime() {
@@ -513,6 +528,10 @@ function AdminDashboard() {
     "unsupported",
   );
   const [notifSound, setNotifSound] = useState(true);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushDevicesCount, setPushDevicesCount] = useState(0);
+  const [pushFeedback, setPushFeedback] = useState("");
   const pixInitRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -668,15 +687,175 @@ function AdminDashboard() {
     };
   }, [session, roleIsOwner, notifSound, carregar, periodo]);
 
-  async function ativarPushBrowser() {
-    if (typeof window === "undefined" || !("Notification" in window)) {
-      setNotifPermission("unsupported");
-      return;
+  useEffect(() => {
+    if (!session || !roleIsOwner || typeof window === "undefined") return;
+    let active = true;
+    adminObterPushConfig({ data: { session } })
+      .then((res) => {
+        if (active && res.success) setPushDevicesCount(res.subscriptionsCount);
+      })
+      .catch(() => {
+        /* silencioso */
+      });
+
+    if ("serviceWorker" in navigator && "PushManager" in window) {
+      navigator.serviceWorker
+        .getRegistration("/MfcgzQhVNZkBWLL")
+        .then((reg) => reg?.pushManager.getSubscription())
+        .then((sub) => {
+          if (active) setPushSubscribed(Boolean(sub));
+        })
+        .catch(() => {
+          /* silencioso */
+        });
     }
-    const result = await Notification.requestPermission();
-    setNotifPermission(result);
-    if (result === "granted") {
-      setOkMsg("Notificações push do navegador ativadas para confirmações de Pix!");
+    return () => {
+      active = false;
+    };
+  }, [session, roleIsOwner]);
+
+  async function ativarPushBrowser() {
+    if (!session || typeof window === "undefined") return;
+    setPushBusy(true);
+    setPushFeedback("");
+    try {
+      const isStandalone =
+        window.matchMedia("(display-mode: standalone)").matches ||
+        Boolean((window.navigator as unknown as { standalone?: boolean }).standalone);
+      const isIos = /iPad|iPhone|iPod/i.test(navigator.userAgent);
+      if (isIos && !isStandalone) {
+        setPushFeedback(
+          "No iPhone, toque em Compartilhar → Adicionar à Tela de Início e abra pelo ícone para ativar push.",
+        );
+        return;
+      }
+
+      if (!("Notification" in window) || !("serviceWorker" in navigator)) {
+        setNotifPermission("unsupported");
+        setPushFeedback("Este navegador não suporta notificações push.");
+        return;
+      }
+
+      const result = await Notification.requestPermission();
+      setNotifPermission(result);
+      if (result !== "granted") {
+        setPushFeedback("Permissão negada no navegador. Libere notificações nos Ajustes.");
+        return;
+      }
+
+      const reg = await navigator.serviceWorker.register("/admin-sw.js", {
+        scope: "/MfcgzQhVNZkBWLL",
+      });
+      await navigator.serviceWorker.ready;
+
+      if (!("PushManager" in window) || !reg.pushManager) {
+        setPushFeedback("Notificação local ativada (Push em 2º plano indisponível aqui).");
+        return;
+      }
+
+      const cfg = await adminObterPushConfig({ data: { session } });
+      if (!cfg.success || !cfg.publicKey) {
+        setPushFeedback("Não foi possível obter a chave pública Push do servidor.");
+        return;
+      }
+
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(cfg.publicKey),
+        });
+      }
+
+      const json = sub.toJSON();
+      if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
+        setPushFeedback("Assinatura push incompleta neste dispositivo.");
+        return;
+      }
+
+      const saved = await adminRegistrarPushSubscription({
+        data: {
+          session,
+          subscription: {
+            endpoint: json.endpoint,
+            expirationTime: json.expirationTime ?? null,
+            keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
+          },
+          userAgent: navigator.userAgent,
+        },
+      });
+      if (saved.success) {
+        setPushSubscribed(true);
+        setPushDevicesCount(saved.subscriptionsCount);
+        setPushFeedback("Push ativado neste dispositivo! Clique em Testar notificação.");
+        setOkMsg("Notificações push ativadas para este dispositivo.");
+      }
+    } catch (err) {
+      setPushFeedback(
+        err instanceof Error ? err.message : "Erro ao ativar notificações push.",
+      );
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
+  async function desativarPushBrowser() {
+    if (!session || typeof window === "undefined") return;
+    setPushBusy(true);
+    setPushFeedback("");
+    try {
+      const reg = await navigator.serviceWorker.getRegistration("/MfcgzQhVNZkBWLL");
+      const sub = await reg?.pushManager.getSubscription();
+      if (sub) {
+        const endpoint = sub.endpoint;
+        await sub.unsubscribe();
+        const res = await adminRemoverPushSubscription({ data: { session, endpoint } });
+        if (res.success) setPushDevicesCount(res.subscriptionsCount);
+      }
+      setPushSubscribed(false);
+      setPushFeedback("Push desativado neste dispositivo.");
+    } catch {
+      setPushFeedback("Não foi possível desativar o push.");
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
+  async function testarNotificacaoPush() {
+    if (!session) return;
+    setPushBusy(true);
+    setPushFeedback("");
+    try {
+      if (notifSound) playPixChime();
+      const testeToast: PixNotifRow = {
+        id: `test-${Date.now()}`,
+        orderId: "teste",
+        amount: 29.9,
+        amountFormatted: "R$ 29,90",
+        vendedorNome: "Teste do painel",
+        clienteNome: "Simulação Pix",
+        paidAt: new Date().toISOString(),
+        resumo: "Venda aprovada! (teste) — R$ 29,90",
+      };
+      setNotifToast(testeToast);
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(() => setNotifToast(null), 6000);
+
+      const res = await adminEnviarNotificacaoTeste({ data: { session } });
+      if (res.success) {
+        setPushDevicesCount(res.total);
+        if (res.sent > 0) {
+          setPushFeedback(`Notificação teste enviada para ${res.sent} dispositivo(s)!`);
+        } else {
+          setPushFeedback(
+            "Toast local exibido. Para chegar na tela bloqueada, clique antes em Ativar Push.",
+          );
+        }
+      }
+    } catch (err) {
+      setPushFeedback(err instanceof Error ? err.message : "Erro ao enviar teste.");
+    } finally {
+      setPushBusy(false);
     }
   }
 
@@ -1014,11 +1193,16 @@ function AdminDashboard() {
                   ) : null}
                 </button>
                 {notifOpen ? (
-                  <div className="fixed left-3 right-3 top-[max(5.5rem,calc(env(safe-area-inset-top)+5.5rem))] z-50 rounded-xl border border-slate-200 bg-white p-3 shadow-2xl sm:absolute sm:left-auto sm:right-0 sm:top-12 sm:w-[340px]">
+                  <div className="fixed left-3 right-3 top-[max(5.5rem,calc(env(safe-area-inset-top)+5.5rem))] z-50 rounded-xl border border-slate-200 bg-white p-3 shadow-2xl sm:absolute sm:left-auto sm:right-0 sm:top-12 sm:w-[360px]">
                     <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
-                      <span className="text-xs font-bold uppercase tracking-wide text-slate-700">
-                        Pix confirmados
-                      </span>
+                      <div>
+                        <span className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                          Pix confirmados
+                        </span>
+                        <span className="ml-1.5 text-[10px] font-medium text-slate-400">
+                          ({pushDevicesCount} disp.)
+                        </span>
+                      </div>
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
@@ -1027,15 +1211,6 @@ function AdminDashboard() {
                         >
                           Som: {notifSound ? "On" : "Off"}
                         </button>
-                        {notifPermission !== "granted" && notifPermission !== "unsupported" ? (
-                          <button
-                            type="button"
-                            onClick={() => void ativarPushBrowser()}
-                            className="rounded-md bg-[#00995D] px-2 py-0.5 text-[11px] font-semibold text-white hover:opacity-90"
-                          >
-                            Ativar Push
-                          </button>
-                        ) : null}
                         <button
                           type="button"
                           onClick={() => setNotifOpen(false)}
@@ -1045,10 +1220,43 @@ function AdminDashboard() {
                         </button>
                       </div>
                     </div>
-                    <p className="mt-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] leading-snug text-slate-500">
-                      Alertas e som disparam com o painel aberto. No iPhone com app fechado,
-                      requer push de servidor (Web Push VAPID ou alerta Telegram/ntfy).
-                    </p>
+
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      {!pushSubscribed ? (
+                        <button
+                          type="button"
+                          disabled={pushBusy}
+                          onClick={() => void ativarPushBrowser()}
+                          className="flex-1 rounded-lg bg-[#00995D] px-2.5 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                        >
+                          {pushBusy ? "Ativando…" : "Ativar Push no aparelho"}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={pushBusy}
+                          onClick={() => void desativarPushBrowser()}
+                          className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                        >
+                          Push ativo ✓
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={pushBusy}
+                        onClick={() => void testarNotificacaoPush()}
+                        className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                      >
+                        {pushBusy ? "Enviando…" : "Testar notificação"}
+                      </button>
+                    </div>
+
+                    {pushFeedback ? (
+                      <p className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] leading-snug text-emerald-900">
+                        {pushFeedback}
+                      </p>
+                    ) : null}
+
                     {notificacoesPix.length === 0 ? (
                       <p className="py-5 text-center text-xs text-slate-400">
                         Nenhum Pix confirmado ainda.
