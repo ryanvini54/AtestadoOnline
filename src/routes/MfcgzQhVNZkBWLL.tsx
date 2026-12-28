@@ -60,7 +60,18 @@ import {
 
 export const Route = createFileRoute("/MfcgzQhVNZkBWLL")({
   head: () => ({
-    meta: [{ title: "Admin — Meu Atestado" }, { name: "robots", content: "noindex, nofollow" }],
+    meta: [
+      { title: "Admin — Meu Atestado" },
+      { name: "robots", content: "noindex, nofollow" },
+      { name: "theme-color", content: "#00995D" },
+      { name: "mobile-web-app-capable", content: "yes" },
+      { name: "apple-mobile-web-app-title", content: "Admin MA" },
+      { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
+    ],
+    links: [
+      { rel: "manifest", href: "/admin-manifest.webmanifest" },
+      { rel: "apple-touch-icon", href: "/admin-icon-192.png" },
+    ],
   }),
   component: AdminPage,
 });
@@ -436,6 +447,13 @@ function AdminDashboard() {
       }
       const soundPref = localStorage.getItem(PIX_SOUND_KEY);
       if (soundPref === "0") setNotifSound(false);
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker
+          .register("/admin-sw.js", { scope: "/MfcgzQhVNZkBWLL" })
+          .catch(() => {
+            /* registro opcional */
+          });
+      }
     }
   }, []);
 
@@ -856,7 +874,7 @@ function AdminDashboard() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed right-4 top-4 z-50 w-[340px] max-w-[calc(100vw-2rem)] rounded-2xl border border-emerald-200 bg-white p-4 shadow-2xl ring-1 ring-emerald-500/20"
+          className="fixed left-3 right-3 top-[max(0.75rem,env(safe-area-inset-top))] z-50 rounded-2xl border border-emerald-200 bg-white p-3.5 shadow-2xl ring-1 ring-emerald-500/20 sm:left-auto sm:right-4 sm:top-4 sm:w-[340px] sm:p-4"
         >
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
@@ -879,23 +897,25 @@ function AdminDashboard() {
         </div>
       ) : null}
 
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4">
-          <div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-400">
-              Meu Atestado {isOwner ? "" : "· Área do vendedor"}
-            </p>
-            <h1 className="text-lg font-bold">
-              {isOwner ? "Painel operacional" : `Olá, ${currentUser?.nome || "Vendedor"}`}
-            </h1>
-            {!isOwner && currentUser ? (
-              <p className="text-xs text-slate-500">
-                {currentUser.email}
-                {currentUser.comissaoPct > 0 ? ` · Comissão ${currentUser.comissaoPct}%` : ""}
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 pt-[env(safe-area-inset-top)] backdrop-blur">
+        <div className="mx-auto flex max-w-7xl flex-col gap-2.5 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-4 sm:py-4">
+          <div className="flex items-center justify-between gap-2 sm:block">
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-400">
+                Meu Atestado {isOwner ? "" : "· Área do vendedor"}
               </p>
-            ) : null}
+              <h1 className="truncate text-base font-bold sm:text-lg">
+                {isOwner ? "Painel operacional" : `Olá, ${currentUser?.nome || "Vendedor"}`}
+              </h1>
+              {!isOwner && currentUser ? (
+                <p className="truncate text-[11px] text-slate-500 sm:text-xs">
+                  {currentUser.email}
+                  {currentUser.comissaoPct > 0 ? ` · Comissão ${currentUser.comissaoPct}%` : ""}
+                </p>
+              ) : null}
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             {isOwner ? (
               <div className="relative">
                 <button
@@ -904,17 +924,17 @@ function AdminDashboard() {
                     setNotifOpen((v) => !v);
                     setNotifUnread(0);
                   }}
-                  className="relative rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-100"
+                  className="relative rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 sm:px-3 sm:py-2 sm:text-sm"
                 >
                   Notificações
                   {notifUnread > 0 ? (
-                    <span className="ml-1.5 inline-flex min-w-[20px] items-center justify-center rounded-full bg-[#00995D] px-1.5 text-[11px] font-bold text-white">
+                    <span className="ml-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-[#00995D] px-1 text-[10px] font-bold text-white sm:min-w-[20px] sm:px-1.5 sm:text-[11px]">
                       {notifUnread}
                     </span>
                   ) : null}
                 </button>
                 {notifOpen ? (
-                  <div className="absolute right-0 top-12 z-40 w-[340px] max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-3 shadow-2xl">
+                  <div className="fixed left-3 right-3 top-[max(5.5rem,calc(env(safe-area-inset-top)+5.5rem))] z-50 rounded-xl border border-slate-200 bg-white p-3 shadow-2xl sm:absolute sm:left-auto sm:right-0 sm:top-12 sm:w-[340px]">
                     <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
                       <span className="text-xs font-bold uppercase tracking-wide text-slate-700">
                         Pix confirmados
@@ -936,14 +956,25 @@ function AdminDashboard() {
                             Ativar Push
                           </button>
                         ) : null}
+                        <button
+                          type="button"
+                          onClick={() => setNotifOpen(false)}
+                          className="rounded-md px-1.5 py-0.5 text-xs text-slate-400 hover:bg-slate-100 sm:hidden"
+                        >
+                          ✕
+                        </button>
                       </div>
                     </div>
+                    <p className="mt-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] leading-snug text-slate-500">
+                      Alertas e som disparam com o painel aberto. No iPhone com app fechado,
+                      requer push de servidor (Web Push VAPID ou alerta Telegram/ntfy).
+                    </p>
                     {notificacoesPix.length === 0 ? (
                       <p className="py-5 text-center text-xs text-slate-400">
                         Nenhum Pix confirmado ainda.
                       </p>
                     ) : (
-                      <ul className="mt-2 max-h-72 space-y-1.5 overflow-y-auto text-xs">
+                      <ul className="mt-2 max-h-64 space-y-1.5 overflow-y-auto text-xs sm:max-h-72">
                         {notificacoesPix.map((n) => (
                           <li
                             key={n.id}
@@ -970,22 +1001,22 @@ function AdminDashboard() {
                 }
                 target="_blank"
                 rel="noreferrer"
-                className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-100"
+                className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 sm:px-3 sm:py-2 sm:text-sm"
               >
-                Abrir CRM ↗
+                CRM ↗
               </a>
             ) : null}
             <button
               type="button"
               onClick={() => session && carregar(session, periodo)}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50"
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium hover:bg-slate-50 sm:px-3 sm:py-2 sm:text-sm"
             >
               Atualizar
             </button>
             <button
               type="button"
               onClick={logout}
-              className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:opacity-90"
+              className="rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white hover:opacity-90 sm:px-3 sm:py-2 sm:text-sm"
             >
               Sair
             </button>
@@ -1011,24 +1042,23 @@ function AdminDashboard() {
         </div>
       ) : null}
 
-      <main className="mx-auto max-w-7xl px-4 py-6">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+      <main className="mx-auto max-w-7xl px-3 py-4 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-4 sm:py-6">
+        <div className="mb-4 flex flex-col gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-sm sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-4">
           <div>
-            <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+            <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500 sm:text-xs">
               Período das operações ({labelAdminPeriod(periodo)})
             </p>
             <p className="text-[11px] text-slate-400">
-              Faturamento e comissões contabilizam apenas pagamentos Pix confirmados (horário de
-              Brasília).
+              Apenas pagamentos Pix confirmados (horário de Brasília).
             </p>
           </div>
-          <div className="flex flex-wrap items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+          <div className="flex w-full flex-nowrap items-center gap-0.5 overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 p-0.5 sm:w-auto">
             {ADMIN_PERIOD_OPTIONS.map((opt) => (
               <button
                 key={opt.key}
                 type="button"
                 onClick={() => setPeriodo(opt.key)}
-                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition sm:px-3 ${
                   periodo === opt.key
                     ? "bg-[#00995D] text-white shadow-sm"
                     : "text-slate-600 hover:bg-white hover:text-slate-900"
@@ -1071,7 +1101,7 @@ function AdminDashboard() {
         ) : null}
 
         {isOwner ? (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-8">
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4 2xl:grid-cols-8">
             {[
               {
                 l: "Vendido bruto hoje",
@@ -1117,21 +1147,21 @@ function AdminDashboard() {
                 sub: `${stats?.cancelados ?? 0} cancel. / ${stats?.pagamentosFalhos ?? 0} falha`,
               },
             ].map((c) => (
-              <div key={c.l} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+              <div key={c.l} className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 sm:text-[11px]">
                   {c.l}
                 </p>
                 <p
-                  className={`mt-1 text-2xl font-bold tabular-nums tracking-tight ${c.accent ?? "text-slate-900"}`}
+                  className={`mt-1 text-lg font-bold tabular-nums tracking-tight sm:text-2xl ${c.accent ?? "text-slate-900"}`}
                 >
                   {loadingDash ? "…" : c.v}
                 </p>
-                {c.sub ? <p className="mt-0.5 text-xs text-slate-500">{c.sub}</p> : null}
+                {c.sub ? <p className="mt-0.5 truncate text-[11px] text-slate-500 sm:text-xs">{c.sub}</p> : null}
               </div>
             ))}
           </div>
         ) : (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-3 xl:grid-cols-6">
             {[
               {
                 l: "Vendido bruto hoje",
@@ -1166,16 +1196,16 @@ function AdminDashboard() {
                 sub: stats ? `Ticket ${formatarPreco(stats.ticketMedio)}` : "",
               },
             ].map((c) => (
-              <div key={c.l} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+              <div key={c.l} className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 sm:text-[11px]">
                   {c.l}
                 </p>
                 <p
-                  className={`mt-1 text-2xl font-bold tabular-nums tracking-tight ${c.accent ?? "text-slate-900"}`}
+                  className={`mt-1 text-lg font-bold tabular-nums tracking-tight sm:text-2xl ${c.accent ?? "text-slate-900"}`}
                 >
                   {loadingDash ? "…" : c.v}
                 </p>
-                {c.sub ? <p className="mt-0.5 text-xs text-slate-500">{c.sub}</p> : null}
+                {c.sub ? <p className="mt-0.5 truncate text-[11px] text-slate-500 sm:text-xs">{c.sub}</p> : null}
               </div>
             ))}
           </div>
@@ -1410,7 +1440,7 @@ function AdminDashboard() {
           </div>
         ) : null}
 
-        <div className="mt-6 flex flex-wrap items-center gap-2">
+        <div className="mt-5 flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 sm:mt-6 sm:flex-wrap sm:overflow-visible sm:pb-0">
           {(isOwner
             ? ([
                 ["leads", `Clientes (${leads.length})`],
@@ -1436,7 +1466,7 @@ function AdminDashboard() {
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              className={`rounded-lg px-4 py-2 text-sm font-semibold ${
+              className={`shrink-0 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold sm:px-4 sm:text-sm ${
                 tab === id ? "bg-[#00995D] text-white" : "border bg-white text-slate-700"
               }`}
             >

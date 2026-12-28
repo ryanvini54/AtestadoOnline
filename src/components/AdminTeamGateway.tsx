@@ -302,14 +302,14 @@ export function AdminTeamGateway({
             líquido.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex flex-wrap items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <div className="flex w-full flex-nowrap items-center gap-0.5 overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 p-0.5 sm:w-auto">
             {ADMIN_PERIOD_OPTIONS.map((opt) => (
               <button
                 key={opt.key}
                 type="button"
                 onClick={() => setPeriodo(opt.key)}
-                className={`rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
+                className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
                   periodo === opt.key
                     ? "bg-[#00995D] text-white shadow-sm"
                     : "text-slate-600 hover:bg-white hover:text-slate-900"
@@ -341,7 +341,7 @@ export function AdminTeamGateway({
         </div>
       ) : null}
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-3 xl:grid-cols-6">
         {[
           {
             label: "Vendido bruto hoje",
@@ -380,14 +380,14 @@ export function AdminTeamGateway({
             sub: `Direto + equipe (${totais?.totalGeralVendasQtd ?? 0})`,
           },
         ].map((card) => (
-          <div key={card.label} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+          <div key={card.label} className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 sm:text-[11px]">
               {card.label}
             </p>
-            <p className={`mt-1 text-xl font-bold tabular-nums ${card.accent ?? "text-slate-900"}`}>
+            <p className={`mt-1 text-lg font-bold tabular-nums sm:text-xl ${card.accent ?? "text-slate-900"}`}>
               {card.value}
             </p>
-            <p className="mt-0.5 text-[11px] text-slate-500">{card.sub}</p>
+            <p className="mt-0.5 truncate text-[11px] text-slate-500">{card.sub}</p>
           </div>
         ))}
       </div>
