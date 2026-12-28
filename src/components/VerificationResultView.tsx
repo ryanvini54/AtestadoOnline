@@ -446,7 +446,7 @@ export function VerificationResultView({
             </Link>
           )}
 
-          <div className="vp-green-strip">Informações do documento verificado</div>
+          <div className="vp-green-strip">Informações do atestado médico</div>
 
           <div className="vp-info-two-col">
             <div>
@@ -461,7 +461,7 @@ export function VerificationResultView({
               </div>
             </div>
             <div>
-              <div className="vp-info-block-title">Dados do Paciente (LGPD)</div>
+              <div className="vp-info-block-title">Dados do Paciente</div>
               <div className="vp-info-item">
                 <strong>Nome:</strong>
                 <span>{doc.paciente}</span>
@@ -484,52 +484,16 @@ export function VerificationResultView({
               </span>
             </div>
             <div style={{ fontSize: "0.76rem", color: "#4b5563", marginTop: "0.25rem" }}>
-              Por proteção à privacidade médica (LGPD), informações clínicas como CID e descrição da
-              doença não são exibidas na consulta pública online.
+              Por proteção à privacidade (LGPD), informações clínicas como CID e descrição da doença
+              não são exibidas na consulta pública online.
             </div>
-          </div>
-
-          <ul className="vp-assertions-list">
-            {assertions.map((a) => (
-              <li key={a.label} className="vp-assertion-item">
-                <span className={`vp-assertion-dot${a.ok ? " ok" : ""}`} aria-hidden="true">
-                  {a.ok ? <Check size={10} strokeWidth={3} /> : <span style={{ width: 6, height: 6, borderRadius: "50%", background: "currentColor" }} />}
-                </span>
-                <div>
-                  <strong style={{ color: "#1f2937" }}>{a.label}</strong>
-                  <span style={{ display: "block", color: "#64748b", fontSize: "0.72rem" }}>
-                    {a.detail}
-                  </span>
-                </div>
-              </li>
-            ))}
-          </ul>
-
-          <div className="vp-hash-box">
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem", flexWrap: "wrap" }}>
-              <span style={{ fontSize: "0.72rem", fontWeight: 700, color: "#475569", textTransform: "uppercase" }}>
-                Hash SHA-256 de Integridade
-              </span>
-              <button
-                type="button"
-                onClick={() => void copiarHash()}
-                className="vp-btn-oval-white"
-                style={{ padding: "0.28rem 0.75rem", fontSize: "0.73rem" }}
-              >
-                <Copy size={12} />
-                Copiar Hash SHA-256
-              </button>
-            </div>
-            <code className="vp-hash-code">{doc.integrityHash}</code>
           </div>
 
           <div className="vp-legal-note">
-            <strong>Transparência da Verificação:</strong> Esta consulta confirma a existência,
-            integridade e status ativo do registro diretamente no servidor do{" "}
-            <strong>Meu Atestado</strong>. Este portal é independente, não representa conselhos
-            profissionais ou órgãos públicos e <strong>não afirma certificação ICP-Brasil</strong>{" "}
-            salvo quando uma assinatura qualificada independente estiver explicitamente verificada
-            acima.
+            Consulta independente de existência, integridade SHA-256 e status ativo no servidor do{" "}
+            <strong>Meu Atestado</strong>. Este portal não representa conselhos profissionais ou
+            órgãos públicos e <strong>não afirma certificação ICP-Brasil</strong> salvo quando
+            explicitamente verificada.
           </div>
 
           <div className="vp-bottom-buttons vp-no-print">
@@ -553,6 +517,71 @@ export function VerificationResultView({
               Visualizar documento
             </button>
           </div>
+
+          <details className="vp-tech-details">
+            <summary className="vp-tech-summary">Detalhes técnicos da verificação</summary>
+            <div className="vp-tech-body">
+              <ul className="vp-assertions-list">
+                {assertions.map((a) => (
+                  <li key={a.label} className="vp-assertion-item">
+                    <span className={`vp-assertion-dot${a.ok ? " ok" : ""}`} aria-hidden="true">
+                      {a.ok ? (
+                        <Check size={10} strokeWidth={3} />
+                      ) : (
+                        <span
+                          style={{
+                            width: 6,
+                            height: 6,
+                            borderRadius: "50%",
+                            background: "currentColor",
+                          }}
+                        />
+                      )}
+                    </span>
+                    <div>
+                      <strong style={{ color: "#1f2937" }}>{a.label}</strong>
+                      <span style={{ display: "block", color: "#64748b", fontSize: "0.72rem" }}>
+                        {a.detail}
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+
+              <div className="vp-hash-box" style={{ marginTop: "0.7rem" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "0.5rem",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <span
+                    style={{
+                      fontSize: "0.72rem",
+                      fontWeight: 700,
+                      color: "#475569",
+                      textTransform: "uppercase",
+                    }}
+                  >
+                    Hash SHA-256 de Integridade
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void copiarHash()}
+                    className="vp-btn-oval-white"
+                    style={{ padding: "0.28rem 0.75rem", fontSize: "0.73rem" }}
+                  >
+                    <Copy size={12} />
+                    Copiar Hash
+                  </button>
+                </div>
+                <code className="vp-hash-code">{doc.integrityHash}</code>
+              </div>
+            </div>
+          </details>
         </div>
       </div>
 

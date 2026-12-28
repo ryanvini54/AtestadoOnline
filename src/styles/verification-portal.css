@@ -700,6 +700,30 @@
   background: #f8fafc;
 }
 
+.vp-tech-details {
+  margin-top: 0.35rem;
+  border: 1px solid var(--vp-line-light);
+  border-radius: 6px;
+  background: #fafafa;
+}
+
+.vp-tech-summary {
+  padding: 0.6rem 0.85rem;
+  color: var(--vp-text-soft);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+
+.vp-tech-summary:hover {
+  color: var(--vp-green);
+}
+
+.vp-tech-body {
+  padding: 0 0.85rem 0.85rem;
+}
+
 .vp-hash-code {
   display: block;
   margin-top: 0.45rem;
