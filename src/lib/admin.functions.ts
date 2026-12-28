@@ -168,6 +168,8 @@ export const adminDashboard = createServerFn({ method: "POST" })
           nome: actor.nome,
           email: actor.email,
           comissaoPct: actor.comissaoPct,
+          comissaoTipo: actor.comissaoTipo,
+          comissaoFixaPorVenda: actor.comissaoFixaPorVenda,
         },
         durableStorage: hasDurableRedis(),
         redisDebug: redisEnvDebug(),
@@ -419,6 +421,8 @@ export const adminDashboard = createServerFn({ method: "POST" })
         nome: "Administrador",
         email: "admin",
         comissaoPct: 0,
+        comissaoTipo: "percentual_bruto" as const,
+        comissaoFixaPorVenda: 0,
       },
       durableStorage: hasDurableRedis(),
       redisDebug: redisEnvDebug(),
@@ -538,7 +542,15 @@ export const adminMarcarStatus = createServerFn({ method: "POST" })
       .parse(d),
   )
   .handler(async ({ data }) => {
-    exigirSessao(data.session);
+    const actor = await resolverAtorSessao(data.session);
+    if (!actor) {
+      throw new Error("AUTH_REQUIRED: Sessão admin inválida ou expirada");
+    }
+    const registro = await buscarSolicitacao(data.id);
+    if (!registro) return { success: false as const, message: "Solicitação não encontrada" };
+    if (actor.role === "vendedor" && registro.criadoPorId !== actor.userId) {
+      return { success: false as const, message: "Sem permissão para alterar este cliente." };
+    }
     const patch =
       data.status === "entregue"
         ? { status: data.status, entregueEm: new Date().toISOString() }
@@ -547,7 +559,7 @@ export const adminMarcarStatus = createServerFn({ method: "POST" })
     if (!updated) return { success: false as const, message: "Solicitação não encontrada" };
     await registrarEventoOperacional({
       tipo: "request.status_updated",
-      resumo: `Status da solicitação atualizado para ${data.status}`,
+      resumo: `Status da solicitação atualizado para ${data.status} por ${actor.nome}`,
       referenciaId: data.id,
     });
     try {
@@ -606,7 +618,10 @@ export const adminExcluirLead = createServerFn({ method: "POST" })
 export const adminListarNotificacoesPix = createServerFn({ method: "POST" })
   .validator((d: unknown) => z.object({ session: z.string().min(1) }).parse(d))
   .handler(async ({ data }) => {
-    exigirSessao(data.session);
+    const actor = await resolverAtorSessao(data.session);
+    if (!actor) {
+      throw new Error("AUTH_REQUIRED: Sessão admin inválida ou expirada");
+    }
     const [pagamentos, links, users] = await Promise.all([
       listarPagamentos(),
       listarLinksPagamento(500),
@@ -636,6 +651,7 @@ export const adminListarNotificacoesPix = createServerFn({ method: "POST" })
       if (p.pixLinkCode) seenLinkCodes.add(p.pixLinkCode);
       const link = p.pixLinkCode ? linksByCode.get(p.pixLinkCode) : undefined;
       const sellerId = p.criadoPorId || link?.criadoPorId;
+      if (actor.role === "vendedor" && sellerId !== actor.userId) continue;
       const vendedorNome =
         p.criadoPorNome ||
         (sellerId ? usersById.get(sellerId) : undefined) ||
@@ -664,6 +680,7 @@ export const adminListarNotificacoesPix = createServerFn({ method: "POST" })
       ) {
         continue;
       }
+      if (actor.role === "vendedor" && l.criadoPorId !== actor.userId) continue;
       const vendedorNome =
         l.criadoPorNome ||
         (l.criadoPorId ? usersById.get(l.criadoPorId) : undefined) ||
@@ -692,10 +709,13 @@ export const adminListarNotificacoesPix = createServerFn({ method: "POST" })
 export const adminObterPushConfig = createServerFn({ method: "POST" })
   .validator((d: unknown) => z.object({ session: z.string().min(1) }).parse(d))
   .handler(async ({ data }) => {
-    exigirSessao(data.session);
+    const actor = await resolverAtorSessao(data.session);
+    if (!actor) {
+      throw new Error("AUTH_REQUIRED: Sessão admin inválida ou expirada");
+    }
     const [vapid, subs] = await Promise.all([
       getOrCreateVapidKeys(),
-      listarAdminPushSubscriptions(),
+      listarAdminPushSubscriptions(actor.userId),
     ]);
     return {
       success: true as const,
@@ -722,16 +742,21 @@ export const adminRegistrarPushSubscription = createServerFn({ method: "POST" })
       .parse(d),
   )
   .handler(async ({ data }) => {
-    exigirSessao(data.session);
-    const list = await salvarAdminPushSubscription({
+    const actor = await resolverAtorSessao(data.session);
+    if (!actor) {
+      throw new Error("AUTH_REQUIRED: Sessão admin inválida ou expirada");
+    }
+    await salvarAdminPushSubscription({
       endpoint: data.subscription.endpoint,
       expirationTime: data.subscription.expirationTime ?? null,
       keys: data.subscription.keys,
+      ownerId: actor.userId,
       userAgent: data.userAgent,
     });
+    const mine = await listarAdminPushSubscriptions(actor.userId);
     return {
       success: true as const,
-      subscriptionsCount: list.length,
+      subscriptionsCount: mine.length,
     };
   });
 
@@ -745,23 +770,31 @@ export const adminRemoverPushSubscription = createServerFn({ method: "POST" })
       .parse(d),
   )
   .handler(async ({ data }) => {
-    exigirSessao(data.session);
-    const remaining = await removerAdminPushSubscription(data.endpoint);
+    const actor = await resolverAtorSessao(data.session);
+    if (!actor) {
+      throw new Error("AUTH_REQUIRED: Sessão admin inválida ou expirada");
+    }
+    await removerAdminPushSubscription(data.endpoint);
+    const mine = await listarAdminPushSubscriptions(actor.userId);
     return {
       success: true as const,
-      subscriptionsCount: remaining,
+      subscriptionsCount: mine.length,
     };
   });
 
 export const adminEnviarNotificacaoTeste = createServerFn({ method: "POST" })
   .validator((d: unknown) => z.object({ session: z.string().min(1) }).parse(d))
   .handler(async ({ data }) => {
-    exigirSessao(data.session);
+    const actor = await resolverAtorSessao(data.session);
+    if (!actor) {
+      throw new Error("AUTH_REQUIRED: Sessão admin inválida ou expirada");
+    }
     const result = await enviarPushParaAdmin({
       title: "Venda aprovada! (teste)",
-      body: "Você recebeu R$ 29,90 — Teste do painel",
+      body: `Você recebeu R$ 29,90 — ${actor.nome}`,
       url: "/MfcgzQhVNZkBWLL",
       tag: `pix-test-${Date.now()}`,
+      targetOwnerIds: [actor.userId],
     });
     return {
       success: true as const,

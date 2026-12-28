@@ -67,17 +67,33 @@ export function AdminTeamGateway({
   const [ok, setOk] = useState("");
   const [copiado, setCopiado] = useState("");
 
+type ComissaoTipo = "percentual_bruto" | "percentual_liquido" | "fixo_por_venda";
+
+function formatComissaoRegra(m: Pick<GatewayMemberRow, "comissaoTipo" | "comissaoPct" | "comissaoFixaPorVenda">) {
+  if (m.comissaoTipo === "fixo_por_venda") {
+    return `${formatarPreco(m.comissaoFixaPorVenda)} / venda`;
+  }
+  if (m.comissaoTipo === "percentual_liquido") {
+    return `${m.comissaoPct}% líq.`;
+  }
+  return `${m.comissaoPct}% bruto`;
+}
+
   const [novoForm, setNovoForm] = useState({
     nome: "",
     email: "",
     senha: "",
+    comissaoTipo: "percentual_bruto" as ComissaoTipo,
     comissaoPct: "0",
+    comissaoFixaPorVenda: "15",
   });
 
   const [editTarget, setEditTarget] = useState<GatewayMemberRow | null>(null);
   const [editForm, setEditForm] = useState({
     nome: "",
+    comissaoTipo: "percentual_bruto" as ComissaoTipo,
     comissaoPct: "0",
+    comissaoFixaPorVenda: "15",
     novaSenha: "",
     ativo: true,
   });
@@ -110,13 +126,22 @@ export function AdminTeamGateway({
     setOk("");
     try {
       const comissao = Number(novoForm.comissaoPct.replace(",", ".")) || 0;
+      const comissaoFixa = Number(novoForm.comissaoFixaPorVenda.replace(",", ".")) || 0;
       const res = await adminCriarMembroEquipe({
         data: {
           session,
           nome: novoForm.nome,
           email: novoForm.email,
           senha: novoForm.senha,
-          comissaoPct: Math.min(100, Math.max(0, comissao)),
+          comissaoTipo: novoForm.comissaoTipo,
+          comissaoPct:
+            novoForm.comissaoTipo === "fixo_por_venda"
+              ? 0
+              : Math.min(100, Math.max(0, comissao)),
+          comissaoFixaPorVenda:
+            novoForm.comissaoTipo === "fixo_por_venda"
+              ? Math.min(10000, Math.max(0, comissaoFixa))
+              : 0,
         },
       });
       if (!res.success) {
@@ -130,7 +155,14 @@ export function AdminTeamGateway({
       setOk(
         `Acesso criado para ${res.user.nome}! Envie o link ${loginUrl} com o e-mail ${res.user.email} e a senha definida.`,
       );
-      setNovoForm({ nome: "", email: "", senha: "", comissaoPct: "0" });
+      setNovoForm({
+        nome: "",
+        email: "",
+        senha: "",
+        comissaoTipo: "percentual_bruto",
+        comissaoPct: "0",
+        comissaoFixaPorVenda: "15",
+      });
       await carregar();
     } catch (err) {
       setErro(err instanceof Error ? err.message : "Erro ao criar acesso.");
@@ -143,7 +175,9 @@ export function AdminTeamGateway({
     setEditTarget(m);
     setEditForm({
       nome: m.nome,
+      comissaoTipo: m.comissaoTipo ?? "percentual_bruto",
       comissaoPct: String(m.comissaoPct),
+      comissaoFixaPorVenda: String(m.comissaoFixaPorVenda ?? 15),
       novaSenha: "",
       ativo: m.ativo,
     });
@@ -159,13 +193,22 @@ export function AdminTeamGateway({
     setOk("");
     try {
       const comissao = Number(editForm.comissaoPct.replace(",", ".")) || 0;
+      const comissaoFixa = Number(editForm.comissaoFixaPorVenda.replace(",", ".")) || 0;
       const res = await adminAtualizarMembroEquipe({
         data: {
           session,
           id: editTarget.id,
           nome: editForm.nome,
           ativo: editForm.ativo,
-          comissaoPct: Math.min(100, Math.max(0, comissao)),
+          comissaoTipo: editForm.comissaoTipo,
+          comissaoPct:
+            editForm.comissaoTipo === "fixo_por_venda"
+              ? 0
+              : Math.min(100, Math.max(0, comissao)),
+          comissaoFixaPorVenda:
+            editForm.comissaoTipo === "fixo_por_venda"
+              ? Math.min(10000, Math.max(0, comissaoFixa))
+              : 0,
           ...(editForm.novaSenha.trim() ? { novaSenha: editForm.novaSenha.trim() } : {}),
         },
       });
@@ -402,7 +445,7 @@ export function AdminTeamGateway({
           próprios clientes, links de pagamento, links de cliente e criação manual.
         </p>
 
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
           <label className="text-xs font-medium text-slate-700">
             Nome da pessoa
             <input
@@ -437,17 +480,51 @@ export function AdminTeamGateway({
             />
           </label>
           <label className="text-xs font-medium text-slate-700">
-            Comissão (%)
-            <input
-              type="number"
-              min={0}
-              max={100}
-              step={0.5}
-              value={novoForm.comissaoPct}
-              onChange={(e) => setNovoForm((f) => ({ ...f, comissaoPct: e.target.value }))}
-              className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[#00995D]/30"
-            />
+            Modelo de ganho
+            <select
+              value={novoForm.comissaoTipo}
+              onChange={(e) =>
+                setNovoForm((f) => ({ ...f, comissaoTipo: e.target.value as ComissaoTipo }))
+              }
+              className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[#00995D]/30"
+            >
+              <option value="percentual_bruto">% sobre bruto</option>
+              <option value="percentual_liquido">% sobre líquido</option>
+              <option value="fixo_por_venda">Fixo por venda (R$)</option>
+            </select>
           </label>
+          {novoForm.comissaoTipo === "fixo_por_venda" ? (
+            <label className="text-xs font-medium text-slate-700">
+              Valor fixo / venda (R$)
+              <input
+                type="number"
+                min={0}
+                max={10000}
+                step={0.5}
+                value={novoForm.comissaoFixaPorVenda}
+                onChange={(e) =>
+                  setNovoForm((f) => ({ ...f, comissaoFixaPorVenda: e.target.value }))
+                }
+                placeholder="Ex: 15"
+                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[#00995D]/30"
+              />
+            </label>
+          ) : (
+            <label className="text-xs font-medium text-slate-700">
+              {novoForm.comissaoTipo === "percentual_liquido"
+                ? "Comissão % (líquido)"
+                : "Comissão % (bruto)"}
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step={0.5}
+                value={novoForm.comissaoPct}
+                onChange={(e) => setNovoForm((f) => ({ ...f, comissaoPct: e.target.value }))}
+                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[#00995D]/30"
+              />
+            </label>
+          )}
           <div className="flex items-end">
             <button
               type="submit"
@@ -553,7 +630,7 @@ export function AdminTeamGateway({
                     </td>
                     <td className="px-4 py-3 tabular-nums">
                       <div className="font-medium text-amber-800">
-                        {m.comissaoPct}% · {formatarPreco(m.comissaoValor)}
+                        {formatComissaoRegra(m)} · {formatarPreco(m.comissaoValor)}
                       </div>
                       <div className="text-[11px] text-slate-500">
                         Hoje {formatarPreco(m.comissaoHojeValor)}
@@ -705,17 +782,50 @@ export function AdminTeamGateway({
               />
             </label>
             <label className="block text-xs font-medium text-slate-700">
-              Comissão (%)
-              <input
-                type="number"
-                min={0}
-                max={100}
-                step={0.5}
-                value={editForm.comissaoPct}
-                onChange={(e) => setEditForm((f) => ({ ...f, comissaoPct: e.target.value }))}
-                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-              />
+              Modelo de ganho
+              <select
+                value={editForm.comissaoTipo}
+                onChange={(e) =>
+                  setEditForm((f) => ({ ...f, comissaoTipo: e.target.value as ComissaoTipo }))
+                }
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+              >
+                <option value="percentual_bruto">% sobre bruto</option>
+                <option value="percentual_liquido">% sobre líquido (pós-taxa Pix)</option>
+                <option value="fixo_por_venda">Fixo por venda (R$)</option>
+              </select>
             </label>
+            {editForm.comissaoTipo === "fixo_por_venda" ? (
+              <label className="block text-xs font-medium text-slate-700">
+                Valor fixo por venda (R$)
+                <input
+                  type="number"
+                  min={0}
+                  max={10000}
+                  step={0.5}
+                  value={editForm.comissaoFixaPorVenda}
+                  onChange={(e) =>
+                    setEditForm((f) => ({ ...f, comissaoFixaPorVenda: e.target.value }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                />
+              </label>
+            ) : (
+              <label className="block text-xs font-medium text-slate-700">
+                {editForm.comissaoTipo === "percentual_liquido"
+                  ? "Comissão % (sobre líquido)"
+                  : "Comissão % (sobre bruto)"}
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step={0.5}
+                  value={editForm.comissaoPct}
+                  onChange={(e) => setEditForm((f) => ({ ...f, comissaoPct: e.target.value }))}
+                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                />
+              </label>
+            )}
             <label className="block text-xs font-medium text-slate-700">
               Nova senha (deixe em branco para manter)
               <input

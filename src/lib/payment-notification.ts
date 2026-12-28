@@ -5,6 +5,7 @@ import { formatarPreco } from "./precos-atestado.ts";
 export async function registrarNotificacaoPixAprovado(input: {
   orderId: string;
   amount: number;
+  vendedorId?: string | null;
   vendedorNome?: string | null;
   clienteNome?: string | null;
 }) {
@@ -21,12 +22,18 @@ export async function registrarNotificacaoPixAprovado(input: {
     console.error("[payment-notification] falha ao registrar evento operacional", err);
   }
 
+  const targets =
+    input.vendedorId && input.vendedorId !== "owner"
+      ? ["owner", input.vendedorId]
+      : ["owner"];
+
   try {
     await enviarPushParaAdmin({
       title: "Venda aprovada!",
       body: `Você recebeu ${valorFmt} — ${seller}`,
       url: "/MfcgzQhVNZkBWLL",
       tag: `pix-${input.orderId}`,
+      targetOwnerIds: targets,
     });
   } catch (err) {
     console.error("[payment-notification] falha ao enviar Web Push", err);

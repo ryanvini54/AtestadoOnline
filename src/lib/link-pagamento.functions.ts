@@ -394,6 +394,7 @@ export const consultarStatusLinkPagamento = createServerFn({ method: "POST" })
                 await registrarNotificacaoPixAprovado({
                   orderId: current.orderId || current.code,
                   amount: current.amount,
+                  vendedorId: current.criadoPorId,
                   vendedorNome: current.criadoPorNome,
                   clienteNome: current.name,
                 });

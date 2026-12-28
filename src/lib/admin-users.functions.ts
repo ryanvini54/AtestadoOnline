@@ -95,6 +95,11 @@ export const adminCriarMembroEquipe = createServerFn({ method: "POST" })
         email: z.string().trim().email().max(160),
         senha: z.string().min(6).max(120),
         comissaoPct: z.number().min(0).max(100).optional().default(0),
+        comissaoTipo: z
+          .enum(["percentual_bruto", "percentual_liquido", "fixo_por_venda"])
+          .optional()
+          .default("percentual_bruto"),
+        comissaoFixaPorVenda: z.number().min(0).max(10000).optional().default(0),
       })
       .parse(d),
   )
@@ -105,6 +110,8 @@ export const adminCriarMembroEquipe = createServerFn({ method: "POST" })
       email: data.email,
       senha: data.senha,
       comissaoPct: data.comissaoPct,
+      comissaoTipo: data.comissaoTipo,
+      comissaoFixaPorVenda: data.comissaoFixaPorVenda,
     });
     if (!res.success) return res;
     await registrarEventoOperacional({
@@ -124,6 +131,10 @@ export const adminAtualizarMembroEquipe = createServerFn({ method: "POST" })
         nome: z.string().trim().min(2).max(120).optional(),
         ativo: z.boolean().optional(),
         comissaoPct: z.number().min(0).max(100).optional(),
+        comissaoTipo: z
+          .enum(["percentual_bruto", "percentual_liquido", "fixo_por_venda"])
+          .optional(),
+        comissaoFixaPorVenda: z.number().min(0).max(10000).optional(),
         novaSenha: z.string().max(120).optional(),
       })
       .parse(d),
@@ -134,6 +145,8 @@ export const adminAtualizarMembroEquipe = createServerFn({ method: "POST" })
       nome: data.nome,
       ativo: data.ativo,
       comissaoPct: data.comissaoPct,
+      comissaoTipo: data.comissaoTipo,
+      comissaoFixaPorVenda: data.comissaoFixaPorVenda,
       novaSenha: data.novaSenha,
     });
     if (!res.success) return res;

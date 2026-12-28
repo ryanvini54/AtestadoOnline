@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-28T18:22:30.724Z",
+  "generatedAt": "2026-12-28T20:19:55.123Z",
   "project": "Meu Atestado 2.0",
   "deploymentGateReady": false,
   "summary": {
@@ -11,7 +11,7 @@
     "manualReviewRequired": 0
   },
   "bundleScan": {
-    "scannedFiles": 36,
+    "scannedFiles": 37,
     "findings": []
   },
   "requirements": [
@@ -63,7 +63,7 @@
       "verificationMethod": "bundle_secret_scan",
       "testRef": "check.mjs#scanFrontendBundles",
       "status": "PASS",
-      "evidence": "36 arquivos estáticos verificados com 0 vazamento(s)."
+      "evidence": "37 arquivos estáticos verificados com 0 vazamento(s)."
     },
     {
       "id": "REQ-06",

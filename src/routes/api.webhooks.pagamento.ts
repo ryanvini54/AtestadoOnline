@@ -143,12 +143,14 @@ export const Route = createFileRoute("/api/webhooks/pagamento")({
             const pixLinkCode =
               updated.pixLinkCode ||
               (typeof meta.pix_link_code === "string" ? meta.pix_link_code.trim() : "");
+            let vendedorId = updated.criadoPorId || "";
             let vendedorNome = updated.criadoPorNome || "";
             if (pixLinkCode) {
               try {
-                if (!vendedorNome) {
+                if (!vendedorNome || !vendedorId) {
                   const linkRec = await buscarLinkPagamento(pixLinkCode);
-                  vendedorNome = linkRec?.criadoPorNome || "";
+                  vendedorId = vendedorId || linkRec?.criadoPorId || "";
+                  vendedorNome = vendedorNome || linkRec?.criadoPorNome || "";
                 }
                 await marcarLinkPagamentoPago(pixLinkCode, updated.transactionId, paidAt);
               } catch (error) {
@@ -159,6 +161,7 @@ export const Route = createFileRoute("/api/webhooks/pagamento")({
             await registrarNotificacaoPixAprovado({
               orderId: updated.orderId,
               amount: updated.amount,
+              vendedorId: vendedorId || null,
               vendedorNome,
               clienteNome: updated.customer.name,
             });

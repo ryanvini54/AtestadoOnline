@@ -1,6 +1,6 @@
 import { listarSolicitacoes } from "./admin-store.ts";
 import { isInAdminPeriod, isTodayBrazil, type AdminPeriodKey } from "./admin-period.ts";
-import { listarAdminUsers } from "./admin-users-store.ts";
+import { listarAdminUsers, type ComissaoTipo } from "./admin-users-store.ts";
 import { listarConvites } from "./convite-store.ts";
 import { listarLinksPagamento } from "./link-pagamento-store.ts";
 import { listarPagamentos } from "./pagamento-store.ts";
@@ -18,6 +18,8 @@ export type GatewayMemberRow = {
   isDirectOwner: boolean;
   ativo: boolean;
   comissaoPct: number;
+  comissaoTipo: ComissaoTipo;
+  comissaoFixaPorVenda: number;
   criadoEm: string;
   ultimoLoginEm: string | null;
   vendasPagasQtd: number;
@@ -25,6 +27,8 @@ export type GatewayMemberRow = {
   vendidoBrutoHoje: number;
   vendasPagasHojeQtd: number;
   receitaPix: number;
+  receitaLiquidaPix: number;
+  liquidoPixHoje: number;
   receitaManual: number;
   pendentesQtd: number;
   pendentesTotal: number;
@@ -78,7 +82,9 @@ export async function calcularResumoGatewayEquipe(periodo: AdminPeriodKey = "all
   type Bucket = {
     vendasPagasQtd: number;
     receitaPix: number;
+    receitaLiquidaPix: number;
     vendidoBrutoHoje: number;
+    liquidoPixHoje: number;
     vendasPagasHojeQtd: number;
     pendentesQtd: number;
     pendentesTotal: number;
@@ -95,7 +101,9 @@ export async function calcularResumoGatewayEquipe(periodo: AdminPeriodKey = "all
       b = {
         vendasPagasQtd: 0,
         receitaPix: 0,
+        receitaLiquidaPix: 0,
         vendidoBrutoHoje: 0,
+        liquidoPixHoje: 0,
         vendasPagasHojeQtd: 0,
         pendentesQtd: 0,
         pendentesTotal: 0,
@@ -124,13 +132,16 @@ export async function calcularResumoGatewayEquipe(periodo: AdminPeriodKey = "all
       if (pag.transactionId) seenPaidTxnIds.add(pag.transactionId);
       if (pag.pixLinkCode) seenPaidLinkCodes.add(pag.pixLinkCode);
 
+      const pagNet = pag.netAmount && pag.netAmount > 0 ? pag.netAmount : pag.amount || 0;
       if (isToday(paidRefDate)) {
         b.vendasPagasHojeQtd += 1;
         b.vendidoBrutoHoje += pag.amount || 0;
+        b.liquidoPixHoje += pagNet;
       }
       if (inPeriod(paidRefDate)) {
         b.vendasPagasQtd += 1;
         b.receitaPix += pag.amount || 0;
+        b.receitaLiquidaPix += pagNet;
       }
     } else if (pag.status === "pending" && inPeriod(pag.createdAt)) {
       b.pendentesQtd += 1;
@@ -160,10 +171,12 @@ export async function calcularResumoGatewayEquipe(periodo: AdminPeriodKey = "all
         if (isToday(refDate)) {
           b.vendasPagasHojeQtd += 1;
           b.vendidoBrutoHoje += link.amount || 0;
+          b.liquidoPixHoje += link.amount || 0;
         }
         if (inPeriod(refDate)) {
           b.vendasPagasQtd += 1;
           b.receitaPix += link.amount || 0;
+          b.receitaLiquidaPix += link.amount || 0;
         }
       }
     } else if (!link.orderId && inPeriod(link.createdAt)) {
@@ -192,6 +205,19 @@ export async function calcularResumoGatewayEquipe(periodo: AdminPeriodKey = "all
     getBucket(ownerKey).convitesCriadosQtd += 1;
   }
 
+  const calcComissao = (
+    tipo: ComissaoTipo,
+    pct: number,
+    fixo: number,
+    bruto: number,
+    liquido: number,
+    qtd: number,
+  ) => {
+    if (tipo === "fixo_por_venda") return round2(qtd * fixo);
+    if (tipo === "percentual_liquido") return round2(liquido * (pct / 100));
+    return round2(bruto * (pct / 100));
+  };
+
   const buildRow = (
     id: string,
     nome: string,
@@ -199,15 +225,37 @@ export async function calcularResumoGatewayEquipe(periodo: AdminPeriodKey = "all
     isDirectOwner: boolean,
     ativo: boolean,
     comissaoPct: number,
+    comissaoTipo: ComissaoTipo,
+    comissaoFixaPorVenda: number,
     criadoEm: string,
     ultimoLoginEm: string | null,
   ): GatewayMemberRow => {
     const b = getBucket(id);
     const receitaPix = round2(b.receitaPix);
+    const receitaLiquidaPix = round2(b.receitaLiquidaPix);
     const vendasPagasTotal = receitaPix;
     const vendidoBrutoHoje = round2(b.vendidoBrutoHoje);
-    const comissaoValor = isDirectOwner ? 0 : round2(vendasPagasTotal * (comissaoPct / 100));
-    const comissaoHojeValor = isDirectOwner ? 0 : round2(vendidoBrutoHoje * (comissaoPct / 100));
+    const liquidoPixHoje = round2(b.liquidoPixHoje);
+    const comissaoValor = isDirectOwner
+      ? 0
+      : calcComissao(
+          comissaoTipo,
+          comissaoPct,
+          comissaoFixaPorVenda,
+          vendasPagasTotal,
+          receitaLiquidaPix,
+          b.vendasPagasQtd,
+        );
+    const comissaoHojeValor = isDirectOwner
+      ? 0
+      : calcComissao(
+          comissaoTipo,
+          comissaoPct,
+          comissaoFixaPorVenda,
+          vendidoBrutoHoje,
+          liquidoPixHoje,
+          b.vendasPagasHojeQtd,
+        );
     const liquidoPlataforma = round2(vendasPagasTotal - comissaoValor);
     const liquidoHoje = round2(vendidoBrutoHoje - comissaoHojeValor);
     const totalTentativas = b.vendasPagasQtd + b.pendentesQtd;
@@ -219,6 +267,8 @@ export async function calcularResumoGatewayEquipe(periodo: AdminPeriodKey = "all
       isDirectOwner,
       ativo,
       comissaoPct,
+      comissaoTipo,
+      comissaoFixaPorVenda,
       criadoEm,
       ultimoLoginEm,
       vendasPagasQtd: b.vendasPagasQtd,
@@ -226,6 +276,8 @@ export async function calcularResumoGatewayEquipe(periodo: AdminPeriodKey = "all
       vendidoBrutoHoje,
       vendasPagasHojeQtd: b.vendasPagasHojeQtd,
       receitaPix,
+      receitaLiquidaPix,
+      liquidoPixHoje,
       receitaManual: 0,
       pendentesQtd: b.pendentesQtd,
       pendentesTotal: round2(b.pendentesTotal),
@@ -253,6 +305,8 @@ export async function calcularResumoGatewayEquipe(periodo: AdminPeriodKey = "all
         false,
         u.ativo,
         u.comissaoPct,
+        u.comissaoTipo ?? "percentual_bruto",
+        u.comissaoFixaPorVenda ?? 0,
         u.criadoEm,
         u.ultimoLoginEm ?? null,
       ),
@@ -270,6 +324,8 @@ export async function calcularResumoGatewayEquipe(periodo: AdminPeriodKey = "all
     "admin",
     true,
     true,
+    0,
+    "percentual_bruto",
     0,
     new Date().toISOString(),
     null,

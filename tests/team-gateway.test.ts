@@ -382,6 +382,131 @@ describe("Admin Team / Sub-admin Gateway", () => {
     }
   });
 
+  it("calcula comissão fixa por venda (R$ 15) e percentual sobre líquido (pós-taxa Pix)", async () => {
+    const origCwd = process.cwd();
+    const tmpDir = mkdtempSync(join(tmpdir(), "meuatestado-comm-modes-"));
+    const g = globalThis as Record<string, unknown>;
+    const prevPag = g.__meuatestadoPagamentos;
+    const prevAdmin = g.__meuatestadoAdmin;
+
+    try {
+      process.chdir(tmpDir);
+      delete g.__meuatestadoPagamentos;
+      delete g.__meuatestadoAdmin;
+      resetAdminUsersForTests([]);
+
+      const fixoRes = await criarAdminUser({
+        nome: "Carla Fixo",
+        email: "carla@teste.com",
+        senha: "SenhaCarla123",
+        comissaoTipo: "fixo_por_venda",
+        comissaoFixaPorVenda: 15,
+      });
+      const liqRes = await criarAdminUser({
+        nome: "Diego Liquido",
+        email: "diego@teste.com",
+        senha: "SenhaDiego123",
+        comissaoTipo: "percentual_liquido",
+        comissaoPct: 50,
+      });
+      assert.equal(fixoRes.success && liqRes.success, true);
+      if (!fixoRes.success || !liqRes.success) throw new Error("Falhou setup");
+
+      const nowIso = new Date().toISOString();
+
+      // Carla: 2 vendas Pix pagas hoje -> 2 * R$ 15,00 = R$ 30,00 comissão
+      for (const idx of [1, 2]) {
+        await salvarPagamento({
+          orderId: `ord_carla_${idx}`,
+          transactionId: `txn_carla_${idx}`,
+          status: "paid",
+          amount: 28.9,
+          amountCents: 2890,
+          feeAmount: 1,
+          netAmount: 27.9,
+          emv: "000201",
+          createdAt: nowIso,
+          createdAtUtc: "2026-12-28 12:00:00",
+          paidAt: nowIso,
+          paidAtUtc: "2026-12-28 12:00:00",
+          customer: {
+            name: `Cli ${idx}`,
+            email: "c@teste.com",
+            phone: "11999999999",
+            document: "11111111111",
+          },
+          tracking: {
+            src: null,
+            sck: null,
+            utm_source: null,
+            utm_campaign: null,
+            utm_medium: null,
+            utm_content: null,
+            utm_term: null,
+          },
+          products: [],
+          criadoPorId: fixoRes.user.id,
+          criadoPorNome: fixoRes.user.nome,
+        });
+      }
+
+      // Diego: 1 venda Pix paga hoje bruto R$ 40,00, líquido R$ 36,00 -> 50% de 36 = R$ 18,00
+      await salvarPagamento({
+        orderId: "ord_diego_1",
+        transactionId: "txn_diego_1",
+        status: "paid",
+        amount: 40,
+        amountCents: 4000,
+        feeAmount: 4,
+        netAmount: 36,
+        emv: "000201",
+        createdAt: nowIso,
+        createdAtUtc: "2026-12-28 12:00:00",
+        paidAt: nowIso,
+        paidAtUtc: "2026-12-28 12:00:00",
+        customer: {
+          name: "Cli Diego",
+          email: "d@teste.com",
+          phone: "11988888888",
+          document: "22222222222",
+        },
+        tracking: {
+          src: null,
+          sck: null,
+          utm_source: null,
+          utm_campaign: null,
+          utm_medium: null,
+          utm_content: null,
+          utm_term: null,
+        },
+        products: [],
+        criadoPorId: liqRes.user.id,
+        criadoPorNome: liqRes.user.nome,
+      });
+
+      const resumo = await calcularResumoGatewayEquipe("today");
+      const carla = resumo.membros.find((m) => m.id === fixoRes.user.id)!;
+      const diego = resumo.membros.find((m) => m.id === liqRes.user.id)!;
+
+      assert.equal(carla.comissaoTipo, "fixo_por_venda");
+      assert.equal(carla.comissaoFixaPorVenda, 15);
+      assert.equal(carla.comissaoValor, 30);
+      assert.equal(carla.comissaoHojeValor, 30);
+
+      assert.equal(diego.comissaoTipo, "percentual_liquido");
+      assert.equal(diego.receitaLiquidaPix, 36);
+      assert.equal(diego.comissaoValor, 18);
+      assert.equal(diego.comissaoHojeValor, 18);
+    } finally {
+      process.chdir(origCwd);
+      if (prevPag === undefined) delete g.__meuatestadoPagamentos;
+      else g.__meuatestadoPagamentos = prevPag;
+      if (prevAdmin === undefined) delete g.__meuatestadoAdmin;
+      else g.__meuatestadoAdmin = prevAdmin;
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it("gera chaves VAPID e registra/remove inscrições Web Push do admin", async () => {
     const origCwd = process.cwd();
     const tmpDir = mkdtempSync(join(tmpdir(), "meuatestado-push-test-"));

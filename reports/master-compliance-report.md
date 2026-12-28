@@ -1,6 +1,6 @@
 # Master Compliance Report — Meu Atestado 2.0
 
-**Gerado em:** 2026-12-28T18:22:30.724Z
+**Gerado em:** 2026-12-28T20:19:55.123Z
 **Deployment Gate Ready:** NO (existem itens BLOCKED/FAIL)
 
 ## Resumo
@@ -20,7 +20,7 @@
 | REQ-02 | fake_social_proof_removal | critical | **PASS** | Verificado com sucesso em tools/master-compliance-check/integration-tests.spec.ts#REQ-02. |
 | REQ-03 | routes_and_modules | critical | **PASS** | Verificado com sucesso em tools/master-compliance-check/integration-tests.spec.ts#REQ-03. |
 | REQ-04 | no_hardcoded_metrics | critical | **PASS** | Verificado com sucesso em tools/master-compliance-check/integration-tests.spec.ts#REQ-04. |
-| REQ-05 | secret_exposure | critical | **PASS** | 36 arquivos estáticos verificados com 0 vazamento(s). |
+| REQ-05 | secret_exposure | critical | **PASS** | 37 arquivos estáticos verificados com 0 vazamento(s). |
 | REQ-06 | core_crm_sync_and_retry | critical | **PASS** | Verificado com sucesso em tools/master-compliance-check/integration-tests.spec.ts#REQ-06. |
 | REQ-07 | funnel_step_tracking | high | **PASS** | Verificado com sucesso em tools/master-compliance-check/integration-tests.spec.ts#REQ-07. |
 | REQ-08 | abandonment_and_remarketing | critical | **PASS** | Suíte npm test (46+ testes incluindo Preço R$28,90, X1, Financeiro, Remarketing, RBAC e Security) passou. |

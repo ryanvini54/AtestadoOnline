@@ -14,6 +14,7 @@ export type AdminPushSubscriptionRecord = {
     p256dh: string;
     auth: string;
   };
+  ownerId?: string;
   userAgent?: string;
   createdAt: string;
   lastSuccessAt?: string;
@@ -124,7 +125,10 @@ export async function getOrCreateVapidKeys(): Promise<VapidPair> {
   return pair;
 }
 
-export async function listarAdminPushSubscriptions(): Promise<AdminPushSubscriptionRecord[]> {
+export async function listarAdminPushSubscriptions(
+  ownerId?: string,
+): Promise<AdminPushSubscriptionRecord[]> {
+  let all: AdminPushSubscriptionRecord[] = [];
   const redis = getRedis();
   if (redis) {
     try {
@@ -133,21 +137,21 @@ export async function listarAdminPushSubscriptions(): Promise<AdminPushSubscript
       );
       if (Array.isArray(remote)) {
         g.__meuatestadoPushSubs = remote;
-        return remote;
+        all = remote;
       }
-      return [];
     } catch (err) {
       console.error("[admin-push] erro ao listar subscriptions no Redis", err);
     }
+  } else if (g.__meuatestadoPushSubs) {
+    all = g.__meuatestadoPushSubs;
+  } else {
+    const disk = await readJsonFile<AdminPushSubscriptionRecord[]>("push-subs.json");
+    all = Array.isArray(disk) ? disk : [];
+    g.__meuatestadoPushSubs = all;
   }
 
-  if (g.__meuatestadoPushSubs) {
-    return g.__meuatestadoPushSubs;
-  }
-  const disk = await readJsonFile<AdminPushSubscriptionRecord[]>("push-subs.json");
-  const list = Array.isArray(disk) ? disk : [];
-  g.__meuatestadoPushSubs = list;
-  return list;
+  if (!ownerId) return all;
+  return all.filter((s) => (s.ownerId || "owner") === ownerId);
 }
 
 async function persistAdminPushSubscriptions(list: AdminPushSubscriptionRecord[]) {
@@ -169,6 +173,7 @@ export async function salvarAdminPushSubscription(input: {
   endpoint: string;
   expirationTime?: number | null;
   keys: { p256dh: string; auth: string };
+  ownerId?: string;
   userAgent?: string;
 }): Promise<AdminPushSubscriptionRecord[]> {
   const list = await listarAdminPushSubscriptions();
@@ -177,6 +182,7 @@ export async function salvarAdminPushSubscription(input: {
     endpoint: input.endpoint,
     expirationTime: input.expirationTime ?? null,
     keys: { p256dh: input.keys.p256dh, auth: input.keys.auth },
+    ownerId: input.ownerId || "owner",
     userAgent: input.userAgent?.slice(0, 180),
     createdAt: now,
     lastSuccessAt: now,
@@ -198,8 +204,13 @@ export async function enviarPushParaAdmin(payload: {
   body: string;
   url?: string;
   tag?: string;
+  targetOwnerIds?: string[];
 }): Promise<{ sent: number; failed: number; total: number }> {
-  const subs = await listarAdminPushSubscriptions();
+  const allSubs = await listarAdminPushSubscriptions();
+  const subs =
+    payload.targetOwnerIds && payload.targetOwnerIds.length > 0
+      ? allSubs.filter((s) => payload.targetOwnerIds!.includes(s.ownerId || "owner"))
+      : allSubs;
   if (subs.length === 0) {
     return { sent: 0, failed: 0, total: 0 };
   }
@@ -250,7 +261,7 @@ export async function enviarPushParaAdmin(payload: {
   );
 
   if (goneEndpoints.size > 0 || sent > 0) {
-    const cleaned = subs.filter((s) => !goneEndpoints.has(s.endpoint));
+    const cleaned = allSubs.filter((s) => !goneEndpoints.has(s.endpoint));
     await persistAdminPushSubscriptions(cleaned);
   }
 

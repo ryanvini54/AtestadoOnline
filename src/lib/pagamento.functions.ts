@@ -135,6 +135,7 @@ async function confirmarPagamentoViaProvedor(
     await registrarNotificacaoPixAprovado({
       orderId: updated.orderId,
       amount: updated.amount,
+      vendedorId: updated.criadoPorId,
       vendedorNome: updated.criadoPorNome,
       clienteNome: updated.customer.name,
     });

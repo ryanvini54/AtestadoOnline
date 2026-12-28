@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { decodificarSessaoAdmin } from "./admin-store.ts";
 import { getRedis, REDIS_KEYS } from "./redis.ts";
 
+export type ComissaoTipo = "percentual_bruto" | "percentual_liquido" | "fixo_por_venda";
+
 export type AdminSubUser = {
   id: string;
   nome: string;
@@ -11,6 +13,8 @@ export type AdminSubUser = {
   passwordHash: string;
   role: "vendedor";
   comissaoPct: number;
+  comissaoTipo?: ComissaoTipo;
+  comissaoFixaPorVenda?: number;
   ativo: boolean;
   criadoEm: string;
   atualizadoEm: string;
@@ -27,6 +31,8 @@ export type AdminSessionActor =
       nome: string;
       email: string;
       comissaoPct: 0;
+      comissaoTipo: "percentual_bruto";
+      comissaoFixaPorVenda: 0;
     }
   | {
       role: "vendedor";
@@ -34,6 +40,8 @@ export type AdminSessionActor =
       nome: string;
       email: string;
       comissaoPct: number;
+      comissaoTipo: ComissaoTipo;
+      comissaoFixaPorVenda: number;
       tokenVersion: number;
     };
 
@@ -174,11 +182,23 @@ function normalizarComissaoPct(raw: number | undefined): number {
   return Math.min(100, Math.max(0, Math.round((raw ?? 0) * 100) / 100));
 }
 
+function normalizarComissaoFixa(raw: number | undefined): number {
+  if (!Number.isFinite(raw)) return 0;
+  return Math.min(10000, Math.max(0, Math.round((raw ?? 0) * 100) / 100));
+}
+
+function normalizarComissaoTipo(raw: ComissaoTipo | undefined): ComissaoTipo {
+  if (raw === "percentual_liquido" || raw === "fixo_por_venda") return raw;
+  return "percentual_bruto";
+}
+
 export async function criarAdminUser(input: {
   nome: string;
   email: string;
   senha: string;
   comissaoPct?: number;
+  comissaoTipo?: ComissaoTipo;
+  comissaoFixaPorVenda?: number;
 }): Promise<{ success: true; user: SafeAdminSubUser } | { success: false; message: string }> {
   const nome = input.nome.trim();
   const email = normalizarEmailSubUser(input.email);
@@ -210,6 +230,8 @@ export async function criarAdminUser(input: {
     passwordHash: hashSenhaSubUser(senha),
     role: "vendedor",
     comissaoPct: normalizarComissaoPct(input.comissaoPct),
+    comissaoTipo: normalizarComissaoTipo(input.comissaoTipo),
+    comissaoFixaPorVenda: normalizarComissaoFixa(input.comissaoFixaPorVenda),
     ativo: true,
     criadoEm: now,
     atualizadoEm: now,
@@ -227,6 +249,8 @@ export async function atualizarAdminUser(
     nome?: string;
     ativo?: boolean;
     comissaoPct?: number;
+    comissaoTipo?: ComissaoTipo;
+    comissaoFixaPorVenda?: number;
     novaSenha?: string;
   },
 ): Promise<{ success: true; user: SafeAdminSubUser } | { success: false; message: string }> {
@@ -257,6 +281,14 @@ export async function atualizarAdminUser(
     ativo: nextAtivo,
     comissaoPct:
       patch.comissaoPct !== undefined ? normalizarComissaoPct(patch.comissaoPct) : prev.comissaoPct,
+    comissaoTipo:
+      patch.comissaoTipo !== undefined
+        ? normalizarComissaoTipo(patch.comissaoTipo)
+        : normalizarComissaoTipo(prev.comissaoTipo),
+    comissaoFixaPorVenda:
+      patch.comissaoFixaPorVenda !== undefined
+        ? normalizarComissaoFixa(patch.comissaoFixaPorVenda)
+        : normalizarComissaoFixa(prev.comissaoFixaPorVenda),
     passwordHash,
     tokenVersion,
     atualizadoEm: new Date().toISOString(),
@@ -300,6 +332,8 @@ export async function resolverAtorSessao(
       nome: "Administrador",
       email: "admin",
       comissaoPct: 0,
+      comissaoTipo: "percentual_bruto",
+      comissaoFixaPorVenda: 0,
     };
   }
 
@@ -313,6 +347,8 @@ export async function resolverAtorSessao(
     nome: user.nome,
     email: user.email,
     comissaoPct: user.comissaoPct,
+    comissaoTipo: normalizarComissaoTipo(user.comissaoTipo),
+    comissaoFixaPorVenda: normalizarComissaoFixa(user.comissaoFixaPorVenda),
     tokenVersion: user.tokenVersion,
   };
 }

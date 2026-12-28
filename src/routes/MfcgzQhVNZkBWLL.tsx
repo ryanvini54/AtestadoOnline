@@ -195,6 +195,7 @@ function LeadDetailModal({
   onClose,
   onVerPdf,
   onBaixar,
+  onMarcarPendente,
   onMarcarPago,
   onMarcarEntregue,
   onMarcarCancelado,
@@ -209,6 +210,7 @@ function LeadDetailModal({
   onClose: () => void;
   onVerPdf: () => void;
   onBaixar: () => void;
+  onMarcarPendente: () => void;
   onMarcarPago: () => void;
   onMarcarEntregue: () => void;
   onMarcarCancelado: () => void;
@@ -414,7 +416,17 @@ function LeadDetailModal({
               Revogar autorização
             </button>
           ) : null}
-          {isOwner && lead.status !== "pago" && lead.status !== "entregue" ? (
+          {lead.status !== "preview" ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onMarcarPendente}
+              className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm font-medium text-sky-800 hover:bg-sky-100"
+            >
+              Marcar pendente
+            </button>
+          ) : null}
+          {lead.status !== "pago" ? (
             <button
               type="button"
               disabled={busy}
@@ -424,7 +436,7 @@ function LeadDetailModal({
               Marcar pago
             </button>
           ) : null}
-          {isOwner && lead.status !== "entregue" ? (
+          {lead.status !== "entregue" ? (
             <button
               type="button"
               disabled={busy}
@@ -434,7 +446,7 @@ function LeadDetailModal({
               Marcar entregue
             </button>
           ) : null}
-          {isOwner && lead.status !== "cancelado" ? (
+          {lead.status !== "cancelado" ? (
             <button
               type="button"
               disabled={busy}
@@ -603,10 +615,10 @@ function AdminDashboard() {
     if (session) void carregar(session, periodo);
   }, [session, periodo, carregar]);
 
-  const roleIsOwner = Boolean(dash && dash.success && dash.role === "owner");
+  const isAuthenticated = Boolean(dash && dash.success);
 
   useEffect(() => {
-    if (!session || !roleIsOwner) return;
+    if (!session || !isAuthenticated) return;
     let cancelled = false;
 
     const loadSeen = (): Set<string> => {
@@ -685,10 +697,10 @@ function AdminDashboard() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [session, roleIsOwner, notifSound, carregar, periodo]);
+  }, [session, isAuthenticated, notifSound, carregar, periodo]);
 
   useEffect(() => {
-    if (!session || !roleIsOwner || typeof window === "undefined") return;
+    if (!session || !isAuthenticated || typeof window === "undefined") return;
     let active = true;
     adminObterPushConfig({ data: { session } })
       .then((res) => {
@@ -712,7 +724,7 @@ function AdminDashboard() {
     return () => {
       active = false;
     };
-  }, [session, roleIsOwner]);
+  }, [session, isAuthenticated]);
 
   async function ativarPushBrowser() {
     if (!session || typeof window === "undefined") return;
@@ -1119,6 +1131,12 @@ function AdminDashboard() {
 
   const isOwner = !dash || !dash.success || dash.role !== "vendedor";
   const currentUser = dash && dash.success ? dash.user : null;
+  const comissaoLabelCurto =
+    currentUser?.comissaoTipo === "fixo_por_venda"
+      ? `${formatarPreco(currentUser.comissaoFixaPorVenda ?? 0)}/venda`
+      : currentUser?.comissaoTipo === "percentual_liquido"
+        ? `${currentUser.comissaoPct}% líq.`
+        : `${currentUser?.comissaoPct ?? 0}%`;
   const stats = dash && "stats" in dash && dash.success ? dash.stats : null;
   const charts = dash && "charts" in dash && dash.success ? dash.charts : null;
   const alertas = dash && "alertas" in dash && dash.success ? dash.alertas : [];
@@ -1169,117 +1187,125 @@ function AdminDashboard() {
               {!isOwner && currentUser ? (
                 <p className="truncate text-[11px] text-slate-500 sm:text-xs">
                   {currentUser.email}
-                  {currentUser.comissaoPct > 0 ? ` · Comissão ${currentUser.comissaoPct}%` : ""}
+                  {currentUser.comissaoPct > 0 || (currentUser.comissaoFixaPorVenda ?? 0) > 0
+                    ? ` · Ganho ${comissaoLabelCurto}`
+                    : ""}
                 </p>
               ) : null}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            {isOwner ? (
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNotifOpen((v) => !v);
-                    setNotifUnread(0);
-                  }}
-                  className="relative rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 sm:px-3 sm:py-2 sm:text-sm"
-                >
-                  Notificações
-                  {notifUnread > 0 ? (
-                    <span className="ml-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-[#00995D] px-1 text-[10px] font-bold text-white sm:min-w-[20px] sm:px-1.5 sm:text-[11px]">
-                      {notifUnread}
-                    </span>
-                  ) : null}
-                </button>
-                {notifOpen ? (
-                  <div className="fixed left-3 right-3 top-[max(5.5rem,calc(env(safe-area-inset-top)+5.5rem))] z-50 rounded-xl border border-slate-200 bg-white p-3 shadow-2xl sm:absolute sm:left-auto sm:right-0 sm:top-12 sm:w-[360px]">
-                    <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
-                      <div>
-                        <span className="text-xs font-bold uppercase tracking-wide text-slate-700">
-                          Pix confirmados
-                        </span>
-                        <span className="ml-1.5 text-[10px] font-medium text-slate-400">
-                          ({pushDevicesCount} disp.)
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={alternarSomPix}
-                          className="rounded-md border border-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
-                        >
-                          Som: {notifSound ? "On" : "Off"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setNotifOpen(false)}
-                          className="rounded-md px-1.5 py-0.5 text-xs text-slate-400 hover:bg-slate-100 sm:hidden"
-                        >
-                          ✕
-                        </button>
-                      </div>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setNotifOpen((v) => !v);
+                  setNotifUnread(0);
+                }}
+                className="relative rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 sm:px-3 sm:py-2 sm:text-sm"
+              >
+                Notificações
+                {notifUnread > 0 ? (
+                  <span className="ml-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-[#00995D] px-1 text-[10px] font-bold text-white sm:min-w-[20px] sm:px-1.5 sm:text-[11px]">
+                    {notifUnread}
+                  </span>
+                ) : null}
+              </button>
+              {notifOpen ? (
+                <div className="fixed left-3 right-3 top-[max(5.5rem,calc(env(safe-area-inset-top)+5.5rem))] z-50 rounded-xl border border-slate-200 bg-white p-3 shadow-2xl sm:absolute sm:left-auto sm:right-0 sm:top-12 sm:w-[360px]">
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                    <div>
+                      <span className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                        Pix confirmados
+                      </span>
+                      <span className="ml-1.5 text-[10px] font-medium text-slate-400">
+                        ({pushDevicesCount} disp.)
+                      </span>
                     </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={alternarSomPix}
+                        className="rounded-md border border-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                      >
+                        Som: {notifSound ? "On" : "Off"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNotifOpen(false)}
+                        className="rounded-md px-1.5 py-0.5 text-xs text-slate-400 hover:bg-slate-100 sm:hidden"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
 
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                      {!pushSubscribed ? (
-                        <button
-                          type="button"
-                          disabled={pushBusy}
-                          onClick={() => void ativarPushBrowser()}
-                          className="flex-1 rounded-lg bg-[#00995D] px-2.5 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
-                        >
-                          {pushBusy ? "Ativando…" : "Ativar Push no aparelho"}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={pushBusy}
-                          onClick={() => void desativarPushBrowser()}
-                          className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
-                        >
-                          Push ativo ✓
-                        </button>
-                      )}
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    {!pushSubscribed ? (
                       <button
                         type="button"
                         disabled={pushBusy}
-                        onClick={() => void testarNotificacaoPush()}
-                        className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                        onClick={() => void ativarPushBrowser()}
+                        className="flex-1 rounded-lg bg-[#00995D] px-2.5 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
                       >
-                        {pushBusy ? "Enviando…" : "Testar notificação"}
+                        {pushBusy ? "Ativando…" : "Ativar Push no aparelho"}
                       </button>
-                    </div>
-
-                    {pushFeedback ? (
-                      <p className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] leading-snug text-emerald-900">
-                        {pushFeedback}
-                      </p>
-                    ) : null}
-
-                    {notificacoesPix.length === 0 ? (
-                      <p className="py-5 text-center text-xs text-slate-400">
-                        Nenhum Pix confirmado ainda.
-                      </p>
                     ) : (
-                      <ul className="mt-2 max-h-64 space-y-1.5 overflow-y-auto text-xs sm:max-h-72">
-                        {notificacoesPix.map((n) => (
-                          <li
-                            key={n.id}
-                            className="rounded-lg border border-slate-100 bg-slate-50 px-2.5 py-2"
-                          >
-                            <p className="font-semibold text-slate-900">{n.resumo}</p>
-                            <p className="mt-0.5 text-[11px] text-slate-500">
-                              {n.clienteNome} · {formatarData(n.paidAt)}
-                            </p>
-                          </li>
-                        ))}
-                      </ul>
+                      <button
+                        type="button"
+                        disabled={pushBusy}
+                        onClick={() => void desativarPushBrowser()}
+                        className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                      >
+                        Push ativo ✓
+                      </button>
                     )}
+                    <button
+                      type="button"
+                      disabled={pushBusy}
+                      onClick={() => void testarNotificacaoPush()}
+                      className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                    >
+                      {pushBusy ? "Enviando…" : "Testar notificação"}
+                    </button>
                   </div>
-                ) : null}
-              </div>
-            ) : null}
+
+                  {pushFeedback ? (
+                    <p className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] leading-snug text-emerald-900">
+                      {pushFeedback}
+                    </p>
+                  ) : null}
+
+                  {notificacoesPix.length === 0 ? (
+                    <p className="py-5 text-center text-xs text-slate-400">
+                      Nenhum Pix confirmado ainda.
+                    </p>
+                  ) : (
+                    <ul className="mt-2 max-h-64 space-y-1.5 overflow-y-auto text-xs sm:max-h-72">
+                      {notificacoesPix.map((n) => (
+                        <li
+                          key={n.id}
+                          className="rounded-lg border border-slate-100 bg-slate-50 px-2.5 py-2"
+                        >
+                          <p className="font-semibold text-slate-900">{n.resumo}</p>
+                          <p className="mt-0.5 text-[11px] text-slate-500">
+                            {n.clienteNome} · {formatarData(n.paidAt)}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              disabled={pushBusy}
+              onClick={() => void testarNotificacaoPush()}
+              className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50 sm:px-3 sm:py-2 sm:text-sm"
+            >
+              {pushBusy ? "Enviando…" : "Testar notificação"}
+            </button>
             {isOwner ? (
               <a
                 href={
@@ -1458,7 +1484,7 @@ function AdminDashboard() {
                 accent: "text-[#00995D]",
               },
               {
-                l: `Sua comissão (${currentUser?.comissaoPct ?? 0}%)`,
+                l: `Sua comissão (${comissaoLabelCurto})`,
                 v: stats ? formatarPreco(stats.comissaoValor ?? 0) : "—",
                 sub: stats ? `Hoje ${formatarPreco(stats.comissaoHojeValor ?? 0)}` : "",
                 accent: "text-amber-700",
@@ -1887,12 +1913,24 @@ function AdminDashboard() {
                             <td className="px-3 py-3 font-semibold tabular-nums text-[#00995D]">
                               {s.temPdf || s.diasAfastamento ? s.valorFormatado : "—"}
                             </td>
-                            <td className="px-3 py-3">
-                              <span
-                                className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${statusClass(s.status)}`}
+                            <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
+                              <select
+                                aria-label={`Status de ${s.paciente}`}
+                                disabled={busyId === s.id}
+                                value={s.status}
+                                onChange={(e) =>
+                                  void marcar(
+                                    s.id,
+                                    e.target.value as "preview" | "pago" | "entregue" | "cancelado",
+                                  )
+                                }
+                                className={`cursor-pointer rounded-full border-0 px-2.5 py-1 text-[11px] font-semibold outline-none ${statusClass(s.status)}`}
                               >
-                                {statusLabel(s.status)}
-                              </span>
+                                <option value="preview">Pendente / prévia</option>
+                                <option value="pago">Pago</option>
+                                <option value="entregue">Entregue</option>
+                                <option value="cancelado">Cancelado</option>
+                              </select>
                             </td>
                             <td className="px-3 py-3">
                               <div className="font-medium text-slate-800">
@@ -1953,6 +1991,7 @@ function AdminDashboard() {
                 onClose={() => setLeadModal(null)}
                 onVerPdf={() => abrirPdfViewer(leadModal.id)}
                 onBaixar={() => baixarPdfFinal(leadModal.id)}
+                onMarcarPendente={() => marcar(leadModal.id, "preview")}
                 onMarcarPago={() => marcar(leadModal.id, "pago")}
                 onMarcarEntregue={() => marcar(leadModal.id, "entregue")}
                 onMarcarCancelado={() => marcar(leadModal.id, "cancelado")}
