@@ -12,6 +12,7 @@ import {
   YAxis,
 } from "recharts";
 import {
+  adminAtribuirVendedorLead,
   adminCriarManual,
   adminDashboard,
   adminEnviarNotificacaoTeste,
@@ -193,6 +194,8 @@ function LeadDetailModal({
   session,
   busy,
   isOwner = true,
+  vendedores,
+  onAtribuirVendedor,
   onClose,
   onVerPdf,
   onBaixar,
@@ -208,6 +211,8 @@ function LeadDetailModal({
   session: string;
   busy: boolean;
   isOwner?: boolean;
+  vendedores?: Array<{ id: string; nome: string }>;
+  onAtribuirVendedor?: (vendedorId: string) => void | Promise<void>;
   onClose: () => void;
   onVerPdf: () => void;
   onBaixar: () => void;
@@ -378,7 +383,28 @@ function LeadDetailModal({
               ) : null}
             </div>
           ) : null}
+          <CampoModal label="Responsável" valor={lead.criadoPorNome || "Site / Admin"} />
           <CampoModal label="ID" valor={lead.id} mono />
+          {isOwner && vendedores && onAtribuirVendedor ? (
+            <div className="sm:col-span-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Atribuir vendedor responsável
+              </label>
+              <select
+                value={lead.criadoPorId || "owner"}
+                disabled={busy}
+                onChange={(e) => void onAtribuirVendedor(e.target.value)}
+                className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-800 outline-none focus:border-[#00995D] disabled:opacity-50"
+              >
+                <option value="owner">Site / Admin (sem vendedor)</option>
+                {vendedores.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.nome}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap gap-2 border-t border-slate-100 px-5 py-4">
@@ -1007,6 +1033,37 @@ function AdminDashboard() {
     }
   }
 
+  async function atribuirVendedorLead(id: string, vendedorId: string) {
+    if (!session) return;
+    setBusyId(id);
+    setErro("");
+    try {
+      const r = await adminAtribuirVendedorLead({ data: { session, id, vendedorId } });
+      if (!r.success) {
+        setErro(r.message);
+        return;
+      }
+      setOkMsg("Vendedor responsável atualizado.");
+      setLeadModal((prev) =>
+        prev && prev.id === id
+          ? {
+              ...prev,
+              criadoPorId: vendedorId,
+              criadoPorNome:
+                vendedorId === "owner"
+                  ? "Admin"
+                  : rankingVendedores.find((v) => v.id === vendedorId)?.nome || prev.criadoPorNome,
+            }
+          : prev,
+      );
+      await carregar(session);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "Erro ao atribuir vendedor");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function excluirLead(id: string, nome: string) {
     if (!session) return;
     const ok = window.confirm(
@@ -1187,12 +1244,17 @@ function AdminDashboard() {
                 {isOwner ? "Painel operacional" : `Olá, ${currentUser?.nome || "Vendedor"}`}
               </h1>
               {!isOwner && currentUser ? (
-                <p className="truncate text-[11px] text-slate-500 sm:text-xs">
-                  {currentUser.email}
-                  {currentUser.comissaoPct > 0 || (currentUser.comissaoFixaPorVenda ?? 0) > 0
-                    ? ` · Ganho ${comissaoLabelCurto}`
-                    : ""}
-                </p>
+                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 sm:text-xs">
+                  <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-indigo-700">
+                    Perfil: Vendedor
+                  </span>
+                  <span className="truncate">
+                    {currentUser.email}
+                    {currentUser.comissaoPct > 0 || (currentUser.comissaoFixaPorVenda ?? 0) > 0
+                      ? ` · Ganho ${comissaoLabelCurto}`
+                      : ""}
+                  </span>
+                </div>
               ) : null}
             </div>
           </div>
@@ -1993,6 +2055,8 @@ function AdminDashboard() {
                 session={session!}
                 busy={busyId === leadModal.id}
                 isOwner={isOwner}
+                vendedores={rankingVendedores.map((r) => ({ id: r.id, nome: r.nome }))}
+                onAtribuirVendedor={(vendedorId) => atribuirVendedorLead(leadModal.id, vendedorId)}
                 onClose={() => setLeadModal(null)}
                 onVerPdf={() => abrirPdfViewer(leadModal.id)}
                 onBaixar={() => baixarPdfFinal(leadModal.id)}

@@ -14,7 +14,12 @@ import {
   isTodayBrazil,
   shiftDateKey,
 } from "../src/lib/admin-period.ts";
-import { salvarSolicitacao, validarSessaoAdmin } from "../src/lib/admin-store.ts";
+import {
+  atualizarSolicitacao,
+  listarSolicitacoes,
+  salvarSolicitacao,
+  validarSessaoAdmin,
+} from "../src/lib/admin-store.ts";
 import {
   atualizarAdminUser,
   criarAdminUser,
@@ -700,5 +705,69 @@ describe("Admin Team / Sub-admin Gateway", () => {
     assert.ok(decoded);
     assert.equal(decoded.conviteSlug, "ana-paula-natalia");
     assert.equal(decoded.nome, "Ana Paula Avelino");
+  });
+
+  it("permite reatribuir vendedor em um lead e preserva atribuição por e-mail", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "atestado-assign-"));
+    const origCwd = process.cwd();
+    const g = globalThis as Record<string, unknown>;
+    const prevAdmin = g.__meuatestadoAdmin;
+    const prevPag = g.__meuatestadoPagamentos;
+    delete g.__meuatestadoAdmin;
+    delete g.__meuatestadoPagamentos;
+    process.chdir(tmpDir);
+
+    try {
+      await resetAdminUsersForTests();
+      const natalia = await criarAdminUser({
+        nome: "Natália",
+        email: "natalia@meuatestado.co",
+        senha: "SenhaForte123",
+        comissaoPct: 20,
+        comissaoTipo: "percentual_bruto",
+      });
+      assert.equal(natalia.success, true);
+      if (!natalia.success) return;
+
+      const lead = await salvarSolicitacao({
+        paciente: "Cliente Teste Atribuição",
+        cpf: "11122233344",
+        cpfMascarado: "***.222.333-**",
+        email: "cliente@teste.com",
+        whatsapp: "11999998888",
+        tipoDocumento: "atestado",
+        dias: 1,
+        cid: "J00",
+        cidDescricao: "Resfriado",
+        cidade: "São Paulo",
+        uf: "SP",
+        hospital: "UPA",
+        medico: "Dra. Teste",
+        valor: 28.9,
+        status: "preview",
+        criadoPorId: "owner",
+        criadoPorNome: "Admin",
+      });
+
+      await atualizarSolicitacao(lead.id, {
+        criadoPorId: natalia.user.id,
+        criadoPorNome: natalia.user.nome,
+        criadoPorEmail: natalia.user.email,
+      });
+
+      const lista = await listarSolicitacoes();
+      const atualizado = lista.find((s) => s.id === lead.id);
+      assert.ok(atualizado);
+      assert.equal(atualizado.criadoPorId, natalia.user.id);
+      assert.equal(atualizado.criadoPorNome, "Natália");
+      assert.equal(atualizado.criadoPorEmail, "natalia@meuatestado.co");
+    } finally {
+      process.chdir(origCwd);
+      if (prevPag === undefined) delete g.__meuatestadoPagamentos;
+      else g.__meuatestadoPagamentos = prevPag;
+      if (prevAdmin === undefined) delete g.__meuatestadoAdmin;
+      else g.__meuatestadoAdmin = prevAdmin;
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

@@ -19,7 +19,7 @@ import {
   validarSessaoAdmin,
 } from "./admin-store.ts";
 import { loginAdmin } from "./admin-auth.ts";
-import { resolverAtorSessao, listarAdminUsers } from "./admin-users-store.ts";
+import { resolverAtorSessao, listarAdminUsers, buscarAdminUserPorId } from "./admin-users-store.ts";
 import { calcularResumoGatewayEquipe, sanitizarRankingVendedores } from "./admin-gateway-calc.ts";
 import { dateKeyBrazil, isInAdminPeriod, isTodayBrazil, shiftDateKey } from "./admin-period.ts";
 import { listarLinksPagamento } from "./link-pagamento-store.ts";
@@ -50,6 +50,16 @@ function exigirSessao(session: string) {
   if (!validarSessaoAdmin(session)) {
     throw new Error("AUTH_REQUIRED: Sessão admin inválida ou expirada");
   }
+}
+
+function leadPertenceAoVendedor(
+  s: { criadoPorId?: string; criadoPorEmail?: string },
+  actor: { userId: string; email?: string | null },
+) {
+  if (s.criadoPorId && s.criadoPorId === actor.userId) return true;
+  const actorEmail = (actor.email || "").trim().toLowerCase();
+  const leadEmail = (s.criadoPorEmail || "").trim().toLowerCase();
+  return Boolean(actorEmail && leadEmail && actorEmail === leadEmail);
 }
 
 function bytesToDataUrl(bytes: Uint8Array) {
@@ -158,6 +168,21 @@ export const adminDashboard = createServerFn({ method: "POST" })
 
     await reconciliarLeadsConvites();
 
+function leadPertenceAoVendedor(
+  s: { criadoPorId?: string; criadoPorEmail?: string },
+  actor: { userId: string; email: string },
+) {
+  if (s.criadoPorId === actor.userId) return true;
+  if (
+    s.criadoPorEmail &&
+    actor.email &&
+    s.criadoPorEmail.trim().toLowerCase() === actor.email.trim().toLowerCase()
+  ) {
+    return true;
+  }
+  return false;
+}
+
     if (actor.role === "vendedor") {
       const [todasSolicitacoes, resumoEquipe] = await Promise.all([
         listarSolicitacoes(),
@@ -165,7 +190,7 @@ export const adminDashboard = createServerFn({ method: "POST" })
       ]);
       const meuResumo = resumoEquipe.membros.find((m) => m.id === actor.userId);
       const rankingVendedores = sanitizarRankingVendedores(resumoEquipe.membros, actor.userId);
-      const todasMinhas = todasSolicitacoes.filter((s) => s.criadoPorId === actor.userId);
+      const todasMinhas = todasSolicitacoes.filter((s) => leadPertenceAoVendedor(s, actor));
       const minhasSolicitacoes = todasMinhas.filter((s) => inPeriod(s.criadoEm));
 
       const faturamentoBruto = meuResumo?.vendasPagasTotal ?? 0;
@@ -557,7 +582,7 @@ export const adminGerarPdfFinal = createServerFn({ method: "POST" })
     }
     const registro = await buscarSolicitacao(data.id);
     if (!registro) return { success: false as const, message: "Solicitação não encontrada" };
-    if (actor.role === "vendedor" && registro.criadoPorId !== actor.userId) {
+    if (actor.role === "vendedor" && !leadPertenceAoVendedor(registro, actor)) {
       return { success: false as const, message: "Sem permissão para acessar este documento." };
     }
     if (!registro.input?.cid || !registro.tokenValidacao) {
@@ -613,7 +638,7 @@ export const adminMarcarStatus = createServerFn({ method: "POST" })
     }
     const registro = await buscarSolicitacao(data.id);
     if (!registro) return { success: false as const, message: "Solicitação não encontrada" };
-    if (actor.role === "vendedor" && registro.criadoPorId !== actor.userId) {
+    if (actor.role === "vendedor" && !leadPertenceAoVendedor(registro, actor)) {
       return { success: false as const, message: "Sem permissão para alterar este cliente." };
     }
     const patch =
@@ -656,6 +681,43 @@ export const adminMarcarStatus = createServerFn({ method: "POST" })
     return { success: true as const };
   });
 
+export const adminAtribuirVendedorLead = createServerFn({ method: "POST" })
+  .validator((d: unknown) =>
+    z
+      .object({
+        session: z.string().min(1),
+        id: z.string().min(1),
+        vendedorId: z.string().min(1), // "owner" ou id do vendedor
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }) => {
+    exigirSessao(data.session);
+    if (data.vendedorId === "owner") {
+      const updated = await atualizarSolicitacao(data.id, {
+        criadoPorId: "owner",
+        criadoPorNome: "Site / Admin",
+        criadoPorEmail: "admin",
+      });
+      if (!updated) return { success: false as const, message: "Cliente não encontrado." };
+      return { success: true as const };
+    }
+    const user = await buscarAdminUserPorId(data.vendedorId);
+    if (!user) return { success: false as const, message: "Vendedor não encontrado." };
+    const updated = await atualizarSolicitacao(data.id, {
+      criadoPorId: user.id,
+      criadoPorNome: user.nome,
+      criadoPorEmail: user.email,
+    });
+    if (!updated) return { success: false as const, message: "Cliente não encontrado." };
+    await registrarEventoOperacional({
+      tipo: "request.assigned_seller",
+      resumo: `Cliente ${updated.paciente} atribuído a ${user.nome}`,
+      referenciaId: data.id,
+    });
+    return { success: true as const };
+  });
+
 export const adminExcluirLead = createServerFn({ method: "POST" })
   .validator((d: unknown) =>
     z.object({ session: z.string().min(1), id: z.string().min(1) }).parse(d),
@@ -667,7 +729,7 @@ export const adminExcluirLead = createServerFn({ method: "POST" })
     }
     const registro = await buscarSolicitacao(data.id);
     if (!registro) return { success: false as const, message: "Lead não encontrado" };
-    if (actor.role === "vendedor" && registro.criadoPorId !== actor.userId) {
+    if (actor.role === "vendedor" && !leadPertenceAoVendedor(registro, actor)) {
       return { success: false as const, message: "Sem permissão para excluir este cliente." };
     }
     const ok = await excluirSolicitacao(data.id);

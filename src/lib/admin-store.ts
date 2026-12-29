@@ -393,7 +393,13 @@ export async function atualizarSolicitacao(
   patch: Partial<
     Pick<
       SolicitacaoAdmin,
-      "status" | "entregueEm" | "pdfFinalGeradoEm" | "atualizadoEm" | "criadoPorId" | "criadoPorNome"
+      | "status"
+      | "entregueEm"
+      | "pdfFinalGeradoEm"
+      | "atualizadoEm"
+      | "criadoPorId"
+      | "criadoPorNome"
+      | "criadoPorEmail"
     >
   >,
 ): Promise<SolicitacaoAdmin | null> {
