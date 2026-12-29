@@ -1,5 +1,5 @@
 import { listarSolicitacoes } from "./admin-store.ts";
-import { isInAdminPeriod, isTodayBrazil, type AdminPeriodKey } from "./admin-period.ts";
+import { dateKeyBrazil, isInAdminPeriod, isTodayBrazil, type AdminPeriodKey } from "./admin-period.ts";
 import { listarAdminUsers, type ComissaoTipo } from "./admin-users-store.ts";
 import { listarConvites } from "./convite-store.ts";
 import { listarLinksPagamento } from "./link-pagamento-store.ts";
@@ -55,7 +55,10 @@ export type SellerRankingRow = {
   isCurrentUser: boolean;
 };
 
-export async function calcularResumoGatewayEquipe(periodo: AdminPeriodKey = "all") {
+export async function calcularResumoGatewayEquipe(
+  periodo: AdminPeriodKey = "all",
+  customDateKey?: string,
+) {
   const [users, solicitacoes, links, pagamentos, convites] = await Promise.all([
     listarAdminUsers(),
     listarSolicitacoes(),
@@ -65,7 +68,15 @@ export async function calcularResumoGatewayEquipe(periodo: AdminPeriodKey = "all
   ]);
 
   const now = new Date();
-  const inPeriod = (iso?: string) => isInAdminPeriod(iso, periodo, now);
+  const normalizedDate =
+    customDateKey && /^\d{4}-\d{2}-\d{2}$/.test(customDateKey) ? customDateKey : undefined;
+  const inPeriod = (iso?: string) => {
+    if (normalizedDate) {
+      if (!iso) return false;
+      return dateKeyBrazil(iso) === normalizedDate;
+    }
+    return isInAdminPeriod(iso, periodo, now);
+  };
   const isToday = (iso?: string) => isTodayBrazil(iso, now);
 
   const linksByCode = new Map(links.map((l) => [l.code, l]));

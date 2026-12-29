@@ -78,4 +78,5 @@ export const REDIS_KEYS = {
   adminUsers: "meuatestado:admin-users-v1",
   adminPushSubscriptions: "meuatestado:admin-push-subs-v1",
   adminPushVapid: "meuatestado:admin-push-vapid-v1",
+  cashClosing: "meuatestado:cash-closing-v1",
 } as const;

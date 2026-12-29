@@ -34,6 +34,7 @@ import {
 } from "@/lib/admin-period";
 import { AdminSalesCenter } from "@/components/AdminSalesCenter";
 import { AdminTeamGateway } from "@/components/AdminTeamGateway";
+import { AdminCashClosing } from "@/components/AdminCashClosing";
 import { getHospitalById, HOSPITALS } from "@/lib/hospitais";
 import { MOTIVOS_SAUDE } from "@/lib/cid-categorias";
 import { UFS, mascaraCep, mascaraCpf, mascaraTelefone } from "@/lib/funnel-utils";
@@ -517,6 +518,7 @@ function AdminDashboard() {
   const [tab, setTab] = useState<
     | "leads"
     | "equipe"
+    | "caixa"
     | "x1"
     | "financeiro"
     | "link"
@@ -1759,6 +1761,7 @@ function AdminDashboard() {
             ? ([
                 ["leads", `Clientes (${leads.length})`],
                 ["equipe", "Equipe / Acessos"],
+                ["caixa", "Fechamento de Caixa"],
                 ["x1", "Vendas X1"],
                 ["financeiro", "Financeiro"],
                 ["link", "Link cliente"],
@@ -1803,6 +1806,8 @@ function AdminDashboard() {
             onEntrarComoVendedor={entrarComoVendedor}
           />
         ) : null}
+
+        {isOwner && tab === "caixa" && session ? <AdminCashClosing session={session} /> : null}
 
         {isOwner && tab === "cid" && session ? <AdminCidManager session={session} /> : null}
 

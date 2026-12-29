@@ -1,6 +1,6 @@
 # Master Compliance Report — Meu Atestado 2.0
 
-**Gerado em:** 2026-12-28T20:19:55.123Z
+**Gerado em:** 2026-12-29T02:45:45.538Z
 **Deployment Gate Ready:** NO (existem itens BLOCKED/FAIL)
 
 ## Resumo

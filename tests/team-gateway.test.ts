@@ -29,6 +29,13 @@ import {
   removerAdminPushSubscription,
   salvarAdminPushSubscription,
 } from "../src/lib/admin-push-store.ts";
+import {
+  adicionarGastoCaixa,
+  calcularFechamentoCaixa,
+  excluirGastoCaixa,
+  resetCashClosingForTests,
+  salvarFechamentoCaixa,
+} from "../src/lib/cash-closing-store.ts";
 
 describe("Admin Team / Sub-admin Gateway", () => {
   const prevEnv = {
@@ -544,6 +551,139 @@ describe("Admin Team / Sub-admin Gateway", () => {
       else g.__meuatestadoPushVapid = prevVapid;
       if (prevSubs === undefined) delete g.__meuatestadoPushSubs;
       else g.__meuatestadoPushSubs = prevSubs;
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("calcula fechamento de caixa total e separado por vendedor descontando taxas, comissões e gastos", async () => {
+    const origCwd = process.cwd();
+    const tmpDir = mkdtempSync(join(tmpdir(), "meuatestado-cash-test-"));
+    const g = globalThis as Record<string, unknown>;
+    const prevPag = g.__meuatestadoPagamentos;
+    const prevAdmin = g.__meuatestadoAdmin;
+
+    try {
+      process.chdir(tmpDir);
+      delete g.__meuatestadoPagamentos;
+      delete g.__meuatestadoAdmin;
+      resetAdminUsersForTests([]);
+      resetCashClosingForTests();
+
+      const sellerRes = await criarAdminUser({
+        nome: "Lucas Caixa",
+        email: "lucas@teste.com",
+        senha: "SenhaLucas123",
+        comissaoTipo: "fixo_por_venda",
+        comissaoFixaPorVenda: 15,
+      });
+      assert.equal(sellerRes.success, true);
+      if (!sellerRes.success) throw new Error("Falhou setup");
+
+      const nowIso = new Date().toISOString();
+      const hojeBr = dateKeyBrazil(nowIso);
+
+      // 1 venda do vendedor: R$ 50 bruto, R$ 2 taxa -> R$ 48 líquido gateway; comissão fixa R$ 15
+      await salvarPagamento({
+        orderId: "ord_cx_1",
+        transactionId: "txn_cx_1",
+        status: "paid",
+        amount: 50,
+        amountCents: 5000,
+        feeAmount: 2,
+        netAmount: 48,
+        emv: "000201",
+        createdAt: nowIso,
+        createdAtUtc: "2026-12-28 12:00:00",
+        paidAt: nowIso,
+        paidAtUtc: "2026-12-28 12:00:00",
+        customer: { name: "Cli 1", email: "c@t.com", phone: "11999999999", document: "11111111111" },
+        tracking: {
+          src: null, sck: null, utm_source: null, utm_campaign: null,
+          utm_medium: null, utm_content: null, utm_term: null,
+        },
+        products: [],
+        criadoPorId: sellerRes.user.id,
+        criadoPorNome: sellerRes.user.nome,
+      });
+
+      // 1 venda direta no site: R$ 30 bruto, R$ 1 taxa -> R$ 29 líquido gateway
+      await salvarPagamento({
+        orderId: "ord_cx_2",
+        transactionId: "txn_cx_2",
+        status: "paid",
+        amount: 30,
+        amountCents: 3000,
+        feeAmount: 1,
+        netAmount: 29,
+        emv: "000201",
+        createdAt: nowIso,
+        createdAtUtc: "2026-12-28 12:00:00",
+        paidAt: nowIso,
+        paidAtUtc: "2026-12-28 12:00:00",
+        customer: { name: "Cli 2", email: "d@t.com", phone: "11988888888", document: "22222222222" },
+        tracking: {
+          src: null, sck: null, utm_source: null, utm_campaign: null,
+          utm_medium: null, utm_content: null, utm_term: null,
+        },
+        products: [],
+      });
+
+      // Gasto atribuído ao vendedor: R$ 10,00
+      const gVend = await adicionarGastoCaixa({
+        dataCaixa: hojeBr,
+        categoria: "trafego",
+        descricao: "Criativo vendedor",
+        valor: 10,
+        escopo: "vendedor",
+        vendedorId: sellerRes.user.id,
+        vendedorNome: sellerRes.user.nome,
+      });
+
+      // Gasto geral do dia: R$ 20,00
+      await adicionarGastoCaixa({
+        dataCaixa: hojeBr,
+        categoria: "sistema",
+        descricao: "Meta Ads Geral",
+        valor: 20,
+        escopo: "geral",
+      });
+
+      const calc = await calcularFechamentoCaixa({ dataEspecifica: hojeBr });
+
+      // Vendedor: 50 bruto - 2 taxa - 15 comissão - 10 gasto = R$ 23,00 lucro
+      const rowVend = calc.porVendedor.find((v) => v.id === sellerRes.user.id)!;
+      assert.equal(rowVend.faturamentoBruto, 50);
+      assert.equal(rowVend.taxasGateway, 2);
+      assert.equal(rowVend.comissaoValor, 15);
+      assert.equal(rowVend.gastosAtribuidos, 10);
+      assert.equal(rowVend.lucroLiquido, 23);
+
+      // Direto: 30 bruto - 1 taxa = R$ 29,00 lucro
+      assert.equal(calc.direto.lucroLiquido, 29);
+
+      // Total consolidado: 80 bruto - 3 taxas - 15 comissões - 30 gastos (10+20) = R$ 32,00 lucro
+      assert.equal(calc.totais.faturamentoBruto, 80);
+      assert.equal(calc.totais.taxasGateway, 3);
+      assert.equal(calc.totais.comissoesEquipe, 15);
+      assert.equal(calc.totais.gastosGerais, 20);
+      assert.equal(calc.totais.totalGastos, 30);
+      assert.equal(calc.totais.lucroLiquido, 32);
+
+      // Salva fechamento e remove gasto
+      const snap = await salvarFechamentoCaixa({
+        dataCaixa: hojeBr,
+        escopo: "vendedor",
+        vendedorId: sellerRes.user.id,
+        observacao: "Fechado ok",
+      });
+      assert.equal(snap.lucroLiquido, 23);
+      assert.equal(await excluirGastoCaixa(gVend.id), true);
+    } finally {
+      process.chdir(origCwd);
+      if (prevPag === undefined) delete g.__meuatestadoPagamentos;
+      else g.__meuatestadoPagamentos = prevPag;
+      if (prevAdmin === undefined) delete g.__meuatestadoAdmin;
+      else g.__meuatestadoAdmin = prevAdmin;
       rmSync(tmpDir, { recursive: true, force: true });
     }
   });
