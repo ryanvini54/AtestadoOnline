@@ -20,6 +20,8 @@ export type ConviteCliente = {
   email?: string;
   /** Passo inicial sugerido (1–10) */
   step?: number;
+  /** Slug do convite salvo para atribuição ao vendedor */
+  conviteSlug?: string;
 };
 
 type PayloadCompacto = {
@@ -32,6 +34,7 @@ type PayloadCompacto = {
   t?: string;
   e?: string;
   s?: number;
+  sl?: string;
 };
 
 function b64urlEncode(str: string) {
@@ -100,6 +103,8 @@ export function limparConvite(input: ConviteCliente): ConviteCliente {
       ? Math.floor(input.step)
       : undefined;
 
+  const conviteSlug = (input.conviteSlug || "").trim().slice(0, 64) || undefined;
+
   return {
     hospitalId,
     nome: (input.nome || "").trim() || undefined,
@@ -110,6 +115,7 @@ export function limparConvite(input: ConviteCliente): ConviteCliente {
     telefone: (input.telefone || "").replace(/\D/g, "").slice(0, 11) || undefined,
     email: (input.email || "").trim().toLowerCase() || undefined,
     step,
+    conviteSlug,
   };
 }
 
@@ -131,6 +137,7 @@ export function codificarConvite(input: ConviteCliente): string {
   if (c.telefone) p.t = c.telefone;
   if (c.email) p.e = c.email;
   if (c.step) p.s = c.step;
+  if (c.conviteSlug) p.sl = c.conviteSlug;
   return b64urlEncode(JSON.stringify(p));
 }
 
@@ -149,6 +156,7 @@ export function decodificarConvite(token: string | undefined | null): ConviteCli
       telefone: typeof raw.t === "string" ? raw.t : undefined,
       email: typeof raw.e === "string" ? raw.e : undefined,
       step: typeof raw.s === "number" ? raw.s : undefined,
+      conviteSlug: typeof raw.sl === "string" ? raw.sl : undefined,
     });
   } catch {
     return null;

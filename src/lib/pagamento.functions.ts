@@ -275,6 +275,22 @@ export const criarPagamentoPix = createServerFn({ method: "POST" })
       const feeCents = Math.round((pix.feeAmount || 0) * 100);
       const netCents = Math.round((pix.netAmount || amount) * 100);
 
+      let criadoPorId: string | undefined;
+      let criadoPorNome: string | undefined;
+      let criadoPorEmail: string | undefined;
+      if (data.solicitacaoId) {
+        try {
+          const sol = await buscarSolicitacao(data.solicitacaoId);
+          if (sol?.criadoPorId && sol.criadoPorId !== "owner") {
+            criadoPorId = sol.criadoPorId;
+            criadoPorNome = sol.criadoPorNome;
+            criadoPorEmail = sol.criadoPorEmail;
+          }
+        } catch {
+          /* opcional */
+        }
+      }
+
       const reg: PagamentoRegistro = {
         orderId,
         transactionId: pix.id,
@@ -303,6 +319,7 @@ export const criarPagamentoPix = createServerFn({ method: "POST" })
         hospitalId: data.hospitalId,
         solicitacaoId: data.solicitacaoId,
         pacote3Creditos: data.orderBumpPacote3 ? 3 : 0,
+        ...(criadoPorId ? { criadoPorId, criadoPorNome, criadoPorEmail } : {}),
       };
 
       await salvarPagamento(reg);

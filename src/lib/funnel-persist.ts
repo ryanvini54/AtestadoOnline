@@ -39,6 +39,7 @@ export type FunnelPersisted = {
   currentStep?: number;
   solicitacaoId?: string | null;
   pixOrderId?: string | null;
+  conviteSlug?: string | null;
 };
 
 function canUseStorage() {
@@ -77,6 +78,7 @@ export function loadFunnelState(): FunnelPersisted | null {
       currentStep: parsed.currentStep,
       solicitacaoId: parsed.solicitacaoId ?? null,
       pixOrderId: parsed.pixOrderId ?? null,
+      conviteSlug: parsed.conviteSlug ?? null,
     };
   } catch {
     return null;

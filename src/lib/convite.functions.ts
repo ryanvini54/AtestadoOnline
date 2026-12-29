@@ -77,12 +77,13 @@ export const obterConviteSlug = createServerFn({ method: "GET" })
     if (!rec) {
       return { success: false as const, message: "Link não encontrado" };
     }
+    const slug = normalizarSlug(rec.slug);
     const limpo = limparConvite(rec.convite);
     const step = sugerirPassoConvite(limpo);
-    const token = codificarConvite({ ...limpo, step });
+    const token = codificarConvite({ ...limpo, step, conviteSlug: slug });
     return {
       success: true as const,
-      slug: normalizarSlug(rec.slug),
+      slug,
       step,
       token,
       convite: limpo,

@@ -391,7 +391,10 @@ export async function buscarSolicitacao(id: string): Promise<SolicitacaoAdmin | 
 export async function atualizarSolicitacao(
   id: string,
   patch: Partial<
-    Pick<SolicitacaoAdmin, "status" | "entregueEm" | "pdfFinalGeradoEm" | "atualizadoEm">
+    Pick<
+      SolicitacaoAdmin,
+      "status" | "entregueEm" | "pdfFinalGeradoEm" | "atualizadoEm" | "criadoPorId" | "criadoPorNome"
+    >
   >,
 ): Promise<SolicitacaoAdmin | null> {
   const store = await hydrate();

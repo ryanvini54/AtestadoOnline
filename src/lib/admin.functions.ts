@@ -23,6 +23,7 @@ import { resolverAtorSessao, listarAdminUsers } from "./admin-users-store.ts";
 import { calcularResumoGatewayEquipe, sanitizarRankingVendedores } from "./admin-gateway-calc.ts";
 import { dateKeyBrazil, isInAdminPeriod, isTodayBrazil, shiftDateKey } from "./admin-period.ts";
 import { listarLinksPagamento } from "./link-pagamento-store.ts";
+import { listarConvites } from "./convite-store.ts";
 import { getHospitalById } from "./hospitais.ts";
 import { clientMeta } from "./request-meta.ts";
 import { CID_REGEX, normalizarCid } from "./cid-opcoes.ts";
@@ -70,6 +71,68 @@ export const adminLogin = createServerFn({ method: "POST" })
     return loginAdmin(data.senha, clientMeta().ip || "unknown", data.email || undefined);
   });
 
+function normalizarNomeComparacao(v: string) {
+  return v
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Atribui retroativamente leads gerados via Link cliente (/c/:slug) ao vendedor dono do convite. */
+async function reconciliarLeadsConvites(): Promise<void> {
+  try {
+    const [solicitacoes, convites] = await Promise.all([
+      listarSolicitacoes(),
+      listarConvites(300),
+    ]);
+    const sellerConvites = convites.filter(
+      (c) => c.criadoPorId && c.criadoPorId !== "owner",
+    );
+    if (sellerConvites.length === 0) return;
+
+    for (const s of solicitacoes) {
+      if (s.criadoPorId) continue;
+      const sCpf = (s.cpf || "").replace(/\D/g, "");
+      const sNome = normalizarNomeComparacao(s.paciente || "");
+      const sTime = Date.parse(s.criadoEm || "");
+
+      const matched = sellerConvites.find((c) => {
+        const cTime = Date.parse(c.criadoEm || "");
+        if (Number.isFinite(sTime) && Number.isFinite(cTime) && sTime < cTime - 5 * 60_000) {
+          return false;
+        }
+        const cCpf = (c.convite.cpf || "").replace(/\D/g, "");
+        if (cCpf.length === 11 && sCpf.length === 11 && cCpf === sCpf) {
+          return true;
+        }
+        const cNome = normalizarNomeComparacao(c.convite.nome || "");
+        if (
+          cNome &&
+          sNome &&
+          cNome === sNome &&
+          Number.isFinite(sTime) &&
+          Number.isFinite(cTime) &&
+          sTime - cTime <= 48 * 3600_000
+        ) {
+          return true;
+        }
+        return false;
+      });
+
+      if (matched?.criadoPorId) {
+        await atualizarSolicitacao(s.id, {
+          criadoPorId: matched.criadoPorId,
+          criadoPorNome: matched.criadoPorNome,
+        });
+      }
+    }
+  } catch (err) {
+    console.error("[reconciliarLeadsConvites] falha", err);
+  }
+}
+
 export const adminDashboard = createServerFn({ method: "POST" })
   .validator((d: unknown) =>
     z
@@ -92,6 +155,8 @@ export const adminDashboard = createServerFn({ method: "POST" })
     const now = new Date();
     const todayKey = dateKeyBrazil(now);
     const inPeriod = (iso?: string | null) => isInAdminPeriod(iso, data.periodo, now);
+
+    await reconciliarLeadsConvites();
 
     if (actor.role === "vendedor") {
       const [todasSolicitacoes, resumoEquipe] = await Promise.all([

@@ -14,6 +14,7 @@ import { getHospitalById } from "./hospitais.ts";
 import { emitirEventoCore } from "./integration-events.ts";
 import { clientMeta } from "./request-meta.ts";
 import { salvarSolicitacao } from "./admin-store.ts";
+import { buscarConviteSlug, listarConvites } from "./convite-store.ts";
 import { readEnv } from "./env.ts";
 import { validateCpfFormatAndDigits } from "./cpf-validation.ts";
 
@@ -54,6 +55,7 @@ const schema = z.object({
   cepPaciente: z.string().optional().default(""),
   cidadePaciente: z.string().optional().default(""),
   ufPaciente: z.string().optional().default(""),
+  conviteSlug: z.string().optional(),
   unidadeSelecionada: clinicaSchema,
 });
 
@@ -116,9 +118,35 @@ export const gerarPreview = createServerFn({ method: "POST" })
     const b64 = btoa(bin);
 
     const meta = clientMeta();
+    const cpfLimpo = data.cpf.replace(/\D/g, "");
+    let criadoPorId: string | undefined;
+    let criadoPorNome: string | undefined;
+    try {
+      const conviteRec = data.conviteSlug ? await buscarConviteSlug(data.conviteSlug) : null;
+      if (conviteRec?.criadoPorId && conviteRec.criadoPorId !== "owner") {
+        criadoPorId = conviteRec.criadoPorId;
+        criadoPorNome = conviteRec.criadoPorNome;
+      } else {
+        const recentConvites = await listarConvites(200);
+        const byCpf = recentConvites.find(
+          (c) =>
+            c.criadoPorId &&
+            c.criadoPorId !== "owner" &&
+            c.convite.cpf &&
+            c.convite.cpf.replace(/\D/g, "") === cpfLimpo,
+        );
+        if (byCpf) {
+          criadoPorId = byCpf.criadoPorId;
+          criadoPorNome = byCpf.criadoPorNome;
+        }
+      }
+    } catch {
+      /* atribuição opcional */
+    }
+
     const solicitacao = await salvarSolicitacao({
       paciente: data.nome.trim(),
-      cpf: data.cpf.replace(/\D/g, ""),
+      cpf: cpfLimpo,
       telefone: data.telefone.replace(/\D/g, ""),
       email: data.email.trim(),
       hospitalId: data.hospitalId || "",
@@ -132,6 +160,7 @@ export const gerarPreview = createServerFn({ method: "POST" })
       ip: meta.ip,
       userAgent: meta.userAgent,
       input: data,
+      ...(criadoPorId ? { criadoPorId, criadoPorNome } : {}),
     });
 
     try {

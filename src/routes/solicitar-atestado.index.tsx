@@ -477,6 +477,7 @@ function Page() {
   const [pixQrImage, setPixQrImage] = useState<string | null>(null);
   const [pixStatus, setPixStatus] = useState<"idle" | "pending" | "paid">("idle");
   const [solicitacaoId, setSolicitacaoId] = useState<string | null>(null);
+  const [conviteSlug, setConviteSlug] = useState<string | null>(null);
   const [pdfBaixando, setPdfBaixando] = useState(false);
   const bootstrapFeito = useRef(false);
   const pixPaidFired = useRef(false);
@@ -632,6 +633,7 @@ function Page() {
       setSelecionada(null);
       setClinicasConsultadas(false);
       setSolicitacaoId(null);
+      setConviteSlug(convite.conviteSlug ?? null);
       setPixOrderId(null);
       setPixStatus("idle");
       navigate({
@@ -656,6 +658,7 @@ function Page() {
       setSelecionada(saved.selecionada);
       setClinicasConsultadas(saved.clinicas.length > 0 || !!saved.selecionada);
       if (saved.solicitacaoId) setSolicitacaoId(saved.solicitacaoId);
+      if (saved.conviteSlug) setConviteSlug(saved.conviteSlug);
       if (saved.pixOrderId) {
         setPixOrderId(saved.pixOrderId);
         setPixStatus("pending");
@@ -688,8 +691,19 @@ function Page() {
       currentStep: step === 1 && resumeStep ? resumeStep : step,
       solicitacaoId,
       pixOrderId,
+      conviteSlug,
     });
-  }, [form, selecionada, clinicas, persistReady, resumeStep, step, solicitacaoId, pixOrderId]);
+  }, [
+    form,
+    selecionada,
+    clinicas,
+    persistReady,
+    resumeStep,
+    step,
+    solicitacaoId,
+    pixOrderId,
+    conviteSlug,
+  ]);
 
   useEffect(() => {
     if (!persistReady || !previewImage) return;
@@ -925,6 +939,7 @@ function Page() {
           cepPaciente: form.cep,
           cidadePaciente: form.cidade,
           ufPaciente: form.uf,
+          conviteSlug: conviteSlug || undefined,
           unidadeSelecionada: {
             nome: clinica.nome,
             endereco: clinica.endereco,

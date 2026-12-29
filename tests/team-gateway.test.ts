@@ -23,6 +23,7 @@ import {
 } from "../src/lib/admin-users-store.ts";
 import { salvarLinkPagamento } from "../src/lib/link-pagamento-store.ts";
 import { salvarPagamento } from "../src/lib/pagamento-store.ts";
+import { codificarConvite, decodificarConvite } from "../src/lib/funnel-invite.ts";
 import {
   getOrCreateVapidKeys,
   listarAdminPushSubscriptions,
@@ -686,5 +687,18 @@ describe("Admin Team / Sub-admin Gateway", () => {
       else g.__meuatestadoAdmin = prevAdmin;
       rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it("preserva conviteSlug no token de convite para atribuição do vendedor no funil", () => {
+    const token = codificarConvite({
+      nome: "Ana Paula Avelino",
+      cpf: "12345678909",
+      step: 1,
+      conviteSlug: "ana-paula-natalia",
+    });
+    const decoded = decodificarConvite(token);
+    assert.ok(decoded);
+    assert.equal(decoded.conviteSlug, "ana-paula-natalia");
+    assert.equal(decoded.nome, "Ana Paula Avelino");
   });
 });
