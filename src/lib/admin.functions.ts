@@ -251,6 +251,16 @@ export const adminDashboard = createServerFn({ method: "POST" })
           recuperacaoConsentidaEm: s.recuperacaoConsentidaEm || null,
           criadoPorId: s.criadoPorId || actor.userId,
           criadoPorNome: s.criadoPorNome || actor.nome,
+          modeloPdf: s.input?.modeloPdf || "hospital",
+          dataNascimento: s.input?.dataNascimento || "",
+          horaChegada: s.input?.horaChegada || "09:00",
+          rua: s.input?.rua || "",
+          numero: s.input?.numero || "",
+          cep: s.input?.cepPaciente || "",
+          cidade: s.input?.cidadePaciente || s.input?.unidadeSelecionada?.cidade || "",
+          uf: s.input?.ufPaciente || s.input?.unidadeSelecionada?.uf || "SP",
+          clinicaNome: s.input?.unidadeSelecionada?.nome || "",
+          clinicaEndereco: s.input?.unidadeSelecionada?.endereco || "",
         };
       });
 
@@ -459,6 +469,16 @@ export const adminDashboard = createServerFn({ method: "POST" })
         recuperacaoConsentidaEm: s.recuperacaoConsentidaEm || null,
         criadoPorId: s.criadoPorId || "owner",
         criadoPorNome: s.criadoPorNome || "Site / Admin",
+        modeloPdf: s.input?.modeloPdf || "hospital",
+        dataNascimento: s.input?.dataNascimento || "",
+        horaChegada: s.input?.horaChegada || "09:00",
+        rua: s.input?.rua || "",
+        numero: s.input?.numero || "",
+        cep: s.input?.cepPaciente || "",
+        cidade: s.input?.cidadePaciente || s.input?.unidadeSelecionada?.cidade || "",
+        uf: s.input?.ufPaciente || s.input?.unidadeSelecionada?.uf || "SP",
+        clinicaNome: s.input?.unidadeSelecionada?.nome || "",
+        clinicaEndereco: s.input?.unidadeSelecionada?.endereco || "",
       };
     });
 
@@ -1115,6 +1135,7 @@ const manualSchema = z.object({
   incluirQrCode: z.boolean().optional().default(true),
   gerarComMarcaDagua: z.boolean().optional().default(false),
   baixarPdf: z.boolean().optional().default(true),
+  editarLeadId: z.string().optional(),
 });
 
 export const adminCriarManual = createServerFn({ method: "POST" })
@@ -1230,41 +1251,85 @@ export const adminCriarManual = createServerFn({ method: "POST" })
         ? `${origemPublica()}/validar/${registroValidacao.token}`
         : "";
 
-      const lead = await salvarSolicitacao({
-        paciente: input.nome,
-        cpf,
-        telefone: input.telefone,
-        email: input.email,
-        hospitalId: data.hospitalId,
-        cid: data.cid,
-        doenca: doencaTxt,
-        dataInicio: data.dataInicio,
-        dataFim,
-        diasAfastamento: dias,
-        tokenValidacao: registroValidacao?.token ?? "",
-        validacaoUrl,
-        ip: meta.ip,
-        userAgent: meta.userAgent,
-        status: "preview",
-        input,
-        pdfFinalGeradoEm: data.gerarComMarcaDagua ? undefined : new Date().toISOString(),
-        criadoPorId: actor.role === "vendedor" ? actor.userId : "owner",
-        criadoPorNome: actor.nome,
-        criadoPorEmail: actor.email,
-      });
+      let lead;
+      if (data.editarLeadId) {
+        const existente = await buscarSolicitacao(data.editarLeadId);
+        if (!existente) {
+          return { success: false as const, message: "Cliente não encontrado para edição." };
+        }
+        if (actor.role === "vendedor" && !leadPertenceAoVendedor(existente, actor)) {
+          return { success: false as const, message: "Sem permissão para editar este documento." };
+        }
+        lead = await atualizarSolicitacao(data.editarLeadId, {
+          paciente: input.nome,
+          cpf,
+          telefone: input.telefone,
+          email: input.email,
+          hospitalId: data.hospitalId,
+          cid: data.cid,
+          doenca: doencaTxt,
+          dataInicio: data.dataInicio,
+          dataFim,
+          diasAfastamento: dias,
+          tokenValidacao: registroValidacao?.token ?? existente.tokenValidacao ?? "",
+          validacaoUrl: validacaoUrl || existente.validacaoUrl || "",
+          input,
+          pdfFinalGeradoEm: data.gerarComMarcaDagua
+            ? existente.pdfFinalGeradoEm
+            : new Date().toISOString(),
+        });
+        if (!lead) {
+          return { success: false as const, message: "Falha ao atualizar documento." };
+        }
+        await registrarEventoOperacional({
+          tipo: "request.manual_updated",
+          resumo: `Documento editado (${input.nome}, ${dias} dia(s), CID ${data.cid}) por ${actor.nome}`,
+          referenciaId: lead.id,
+          actorId: actor.userId,
+          actorNome: actor.nome,
+          actorEmail: actor.email,
+          actorRole: actor.role,
+          status: "ok",
+          detalhes: `Modelo: ${data.modeloPdf} | Prévia PNG: ${data.gerarComMarcaDagua ? "sim" : "não"} | CPF: ${mascararCpfAdmin(cpf)}`,
+          ip: meta.ip,
+        });
+      } else {
+        lead = await salvarSolicitacao({
+          paciente: input.nome,
+          cpf,
+          telefone: input.telefone,
+          email: input.email,
+          hospitalId: data.hospitalId,
+          cid: data.cid,
+          doenca: doencaTxt,
+          dataInicio: data.dataInicio,
+          dataFim,
+          diasAfastamento: dias,
+          tokenValidacao: registroValidacao?.token ?? "",
+          validacaoUrl,
+          ip: meta.ip,
+          userAgent: meta.userAgent,
+          status: "preview",
+          input,
+          pdfFinalGeradoEm: data.gerarComMarcaDagua ? undefined : new Date().toISOString(),
+          criadoPorId: actor.role === "vendedor" ? actor.userId : "owner",
+          criadoPorNome: actor.nome,
+          criadoPorEmail: actor.email,
+        });
 
-      await registrarEventoOperacional({
-        tipo: "request.manual_created",
-        resumo: `Atestado manual gerado (${input.nome}, ${dias} dia(s), CID ${data.cid}) por ${actor.nome}`,
-        referenciaId: lead.id,
-        actorId: actor.userId,
-        actorNome: actor.nome,
-        actorEmail: actor.email,
-        actorRole: actor.role,
-        status: "ok",
-        detalhes: `Modelo: ${data.modeloPdf} | Prévia PNG: ${data.gerarComMarcaDagua ? "sim" : "não"} | QR: ${data.incluirQrCode ? "sim" : "não"} | CPF: ${mascararCpfAdmin(cpf)}`,
-        ip: meta.ip,
-      });
+        await registrarEventoOperacional({
+          tipo: "request.manual_created",
+          resumo: `Atestado manual gerado (${input.nome}, ${dias} dia(s), CID ${data.cid}) por ${actor.nome}`,
+          referenciaId: lead.id,
+          actorId: actor.userId,
+          actorNome: actor.nome,
+          actorEmail: actor.email,
+          actorRole: actor.role,
+          status: "ok",
+          detalhes: `Modelo: ${data.modeloPdf} | Prévia PNG: ${data.gerarComMarcaDagua ? "sim" : "não"} | QR: ${data.incluirQrCode ? "sim" : "não"} | CPF: ${mascararCpfAdmin(cpf)}`,
+          ip: meta.ip,
+        });
+      }
 
       try {
         await emitirEventoCore({

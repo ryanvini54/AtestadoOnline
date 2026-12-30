@@ -407,6 +407,19 @@ export async function atualizarSolicitacao(
       | "criadoPorId"
       | "criadoPorNome"
       | "criadoPorEmail"
+      | "paciente"
+      | "cpf"
+      | "telefone"
+      | "email"
+      | "hospitalId"
+      | "cid"
+      | "doenca"
+      | "dataInicio"
+      | "dataFim"
+      | "diasAfastamento"
+      | "tokenValidacao"
+      | "validacaoUrl"
+      | "input"
     >
   >,
 ): Promise<SolicitacaoAdmin | null> {

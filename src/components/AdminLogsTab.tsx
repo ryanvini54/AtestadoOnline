@@ -20,6 +20,7 @@ const TIPO_LABELS: Record<string, string> = {
   "auth.login_success": "Login efetuado",
   "auth.login_failed": "Login falhou",
   "request.manual_created": "Atestado manual gerado",
+  "request.manual_updated": "Documento editado",
   "request.manual_failed": "Falha ao gerar manual",
   "document.pdf_generated": "PDF final baixado",
   "document.pdf_viewed": "PDF visualizado",

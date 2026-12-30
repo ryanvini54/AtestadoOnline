@@ -199,6 +199,7 @@ function LeadDetailModal({
   isOwner = true,
   vendedores,
   onAtribuirVendedor,
+  onEditarDocumento,
   onClose,
   onVerPdf,
   onBaixar,
@@ -216,6 +217,7 @@ function LeadDetailModal({
   isOwner?: boolean;
   vendedores?: Array<{ id: string; nome: string }>;
   onAtribuirVendedor?: (vendedorId: string) => void | Promise<void>;
+  onEditarDocumento?: () => void;
   onClose: () => void;
   onVerPdf: () => void;
   onBaixar: () => void;
@@ -427,6 +429,15 @@ function LeadDetailModal({
           >
             {busy ? "Gerando…" : "Baixar PDF"}
           </button>
+          {onEditarDocumento ? (
+            <button
+              type="button"
+              onClick={onEditarDocumento}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+            >
+              Editar documento
+            </button>
+          ) : null}
           {zap ? (
             <a
               href={zap}
@@ -562,6 +573,7 @@ function AdminDashboard() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState("");
   const [leadModal, setLeadModal] = useState<Lead | null>(null);
+  const [editingLead, setEditingLead] = useState<Lead | null>(null);
   const [acessoAberto, setAcessoAberto] = useState<string | null>(null);
 
   const [notificacoesPix, setNotificacoesPix] = useState<PixNotifRow[]>([]);
@@ -1895,9 +1907,15 @@ function AdminDashboard() {
         {tab === "manual" && session ? (
           <FormularioManual
             session={session}
+            editingLead={editingLead}
+            onCancelEdit={() => {
+              setEditingLead(null);
+              setTab("leads");
+            }}
             onDone={async (msg) => {
               setOkMsg(msg);
               setErro("");
+              setEditingLead(null);
               setTab("leads");
               await carregar(session);
             }}
@@ -2064,6 +2082,11 @@ function AdminDashboard() {
                 isOwner={isOwner}
                 vendedores={rankingVendedores.map((r) => ({ id: r.id, nome: r.nome }))}
                 onAtribuirVendedor={(vendedorId) => atribuirVendedorLead(leadModal.id, vendedorId)}
+                onEditarDocumento={() => {
+                  setEditingLead(leadModal);
+                  setLeadModal(null);
+                  setTab("manual");
+                }}
                 onClose={() => setLeadModal(null)}
                 onVerPdf={() => abrirPdfViewer(leadModal.id)}
                 onBaixar={() => baixarPdfFinal(leadModal.id)}
@@ -3079,10 +3102,14 @@ function fieldClass() {
 
 function FormularioManual({
   session,
+  editingLead,
+  onCancelEdit,
   onDone,
   onError,
 }: {
   session: string;
+  editingLead?: Lead | null;
+  onCancelEdit?: () => void;
   onDone: (msg: string) => void | Promise<void>;
   onError: (msg: string) => void;
 }) {
@@ -3105,6 +3132,35 @@ function FormularioManual({
     })),
   );
   const [cidSelecionado, setCidSelecionado] = useState<string>("");
+
+  useEffect(() => {
+    if (!editingLead) return;
+    setErroForm("");
+    setForm({
+      ...MANUAL_INICIAL,
+      modeloPdf: (editingLead.modeloPdf === "meuatestado" ? "meuatestado" : "hospital") as ModeloPdfManual,
+      hospitalId: editingLead.hospitalId || MANUAL_INICIAL.hospitalId,
+      nome: editingLead.paciente || "",
+      cpf: mascaraCpf(editingLead.cpf || ""),
+      telefone: mascaraTelefone(editingLead.telefone || ""),
+      email: editingLead.email || "",
+      dataNascimento: editingLead.dataNascimento || "",
+      dataInicio: editingLead.dataInicio || MANUAL_INICIAL.dataInicio,
+      diasAfastamento: editingLead.diasAfastamento || 1,
+      horaChegada: editingLead.horaChegada || "09:00",
+      rua: editingLead.rua || "",
+      numero: editingLead.numero || "",
+      cep: mascaraCep(editingLead.cep || ""),
+      cidade: editingLead.cidade || "",
+      uf: editingLead.uf || "SP",
+      clinicaNome: editingLead.clinicaNome || "",
+      clinicaEndereco: editingLead.clinicaEndereco || "",
+    });
+    if (editingLead.cid) {
+      setCidSelecionado(editingLead.cid);
+    }
+    setIncluirQrCode(Boolean(editingLead.tokenValidacao || true));
+  }, [editingLead]);
 
   useEffect(() => {
     let active = true;
@@ -3233,6 +3289,7 @@ function FormularioManual({
           incluirQrCode,
           gerarComMarcaDagua,
           baixarPdf: true,
+          ...(editingLead ? { editarLeadId: editingLead.id } : {}),
         },
       });
       if (!r.success) {
@@ -3256,9 +3313,11 @@ function FormularioManual({
       }
       setForm({ ...MANUAL_INICIAL, hospitalId: form.hospitalId, uf: form.uf, cidade: form.cidade });
       await onDone(
-        gerarComMarcaDagua
-          ? `Prévia de ${nomeSalvo} gerada com marca d'água.`
-          : `Cliente ${nomeSalvo} criado. PDF final baixado.`,
+        editingLead
+          ? `Documento de ${nomeSalvo} atualizado com sucesso.`
+          : gerarComMarcaDagua
+            ? `Prévia de ${nomeSalvo} gerada com marca d'água.`
+            : `Cliente ${nomeSalvo} criado. PDF final baixado.`,
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Erro ao criar atestado";
@@ -3274,9 +3333,29 @@ function FormularioManual({
       onSubmit={submit}
       className="mt-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
     >
-      <h2 className="text-lg font-bold text-slate-900">Criar atestado manual</h2>
+      {editingLead ? (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-900">
+          <span>
+            Editando documento de <strong>{editingLead.paciente}</strong>
+          </span>
+          {onCancelEdit ? (
+            <button
+              type="button"
+              onClick={onCancelEdit}
+              className="rounded-lg border border-indigo-300 bg-white px-3 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+            >
+              Cancelar edição
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      <h2 className="text-lg font-bold text-slate-900">
+        {editingLead ? "Editar documento do cliente" : "Criar atestado manual"}
+      </h2>
       <p className="mt-1 text-sm text-slate-500">
-        Para cliente de fora do site. Preencha e baixe o PDF final na hora.
+        {editingLead
+          ? "Altere as informações desejadas e salve para atualizar o documento e baixar novamente."
+          : "Para cliente de fora do site. Preencha e baixe o PDF final na hora."}
       </p>
 
       <div className="mt-5 grid gap-4 sm:grid-cols-2">
@@ -3595,9 +3674,13 @@ function FormularioManual({
       >
         {busy
           ? "Gerando…"
-          : gerarComMarcaDagua
-            ? "Criar e baixar prévia PNG"
-            : "Criar e baixar PDF final"}
+          : editingLead
+            ? gerarComMarcaDagua
+              ? "Salvar alterações e baixar prévia PNG"
+              : "Salvar alterações e baixar PDF"
+            : gerarComMarcaDagua
+              ? "Criar e baixar prévia PNG"
+              : "Criar e baixar PDF final"}
       </button>
     </form>
   );
