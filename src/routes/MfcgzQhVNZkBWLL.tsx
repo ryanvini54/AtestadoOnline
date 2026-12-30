@@ -2846,13 +2846,13 @@ function FormularioLinkPagamento({
 
           <label className="text-sm font-medium text-slate-700">
             Conta de pagamento
-            <input className={fieldClass()} value="Cyberhub (PIX)" readOnly />
+            <input className={fieldClass()} value="RyzeHub (PIX)" readOnly />
           </label>
         </div>
 
         <div className="mt-4 rounded-xl border border-emerald-100 bg-emerald-50/70 px-3 py-3 text-sm text-slate-700">
           Resumo: <strong>{labelDias(dias)}</strong> · <strong>{formatarPreco(valor)}</strong> ·{" "}
-          Cyberhub (PIX)
+          RyzeHub (PIX)
         </div>
 
         {erroLocal ? (
@@ -2954,7 +2954,7 @@ function FormularioLinkPagamento({
                     </span>
                   </div>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    {item.days}d · {formatarPreco(item.amount)} · Cyberhub · /pagar/{item.code}
+                    {item.days}d · {formatarPreco(item.amount)} · RyzeHub · /pagar/{item.code}
                     {isOwner && item.criadoPorNome ? ` · por ${item.criadoPorNome}` : ""}
                   </p>
                 </div>

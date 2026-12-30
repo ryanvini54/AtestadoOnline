@@ -32,17 +32,20 @@ function jsonResponse(body: Record<string, unknown>, status: number) {
 }
 
 /**
- * Webhook de confirmação PIX (Cyberhub v1.6.0).
- * Configure no painel da Cyberhub: POST https://www.meuatestado.co/api/webhooks/pagamento
- * Evento: pix.in.confirmation
+ * Webhook de confirmação PIX (RyzeHub Payments API REST v1).
+ * Configure no painel da RyzeHub: POST https://www.meuatestado.co/api/webhooks/pagamento
+ * Evento: approved (também compatível com pix.in.confirmation)
  */
 export const Route = createFileRoute("/api/webhooks/pagamento")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const secret = readEnv("CYBERHUB_WEBHOOK_SECRET") || readEnv("GATEWAY_WEBHOOK_SECRET");
+        const secret =
+          readEnv("RYZEHUB_WEBHOOK_SECRET") ||
+          readEnv("GATEWAY_WEBHOOK_SECRET") ||
+          readEnv("CYBERHUB_WEBHOOK_SECRET");
         if (!webhookSecretConfigured(secret)) {
-          console.error("[webhook/pagamento] CYBERHUB_WEBHOOK_SECRET ausente ou fraca");
+          console.error("[webhook/pagamento] RYZEHUB_WEBHOOK_SECRET ausente ou fraca");
           return jsonResponse({ ok: false }, 503);
         }
 
@@ -50,15 +53,19 @@ export const Route = createFileRoute("/api/webhooks/pagamento")({
         if (contentLength > MAX_BODY_BYTES) return jsonResponse({ ok: false }, 413);
         const body = await readBoundedWebhookBody(request, MAX_BODY_BYTES, "[webhook/pagamento]");
         if (!body) return jsonResponse({ ok: false }, 413);
-        if (
-          !verifyPaymentWebhookSignature(body, request.headers.get("x-webhook-signature"), secret)
-        ) {
+        const signatureHeader =
+          request.headers.get("x-webhook-signature") ||
+          request.headers.get("x-signature") ||
+          request.headers.get("x-hub-signature-256");
+        if (!verifyPaymentWebhookSignature(body, signatureHeader, secret)) {
           return jsonResponse({ ok: false }, 401);
         }
 
         let payload: {
           id?: string;
+          event?: string;
           type?: string;
+          order?: Record<string, unknown>;
           data?: Record<string, unknown>;
         };
         try {
@@ -73,12 +80,13 @@ export const Route = createFileRoute("/api/webhooks/pagamento")({
           return jsonResponse({ ok: false }, 400);
         }
 
-        const data = payload.data;
+        const data = payload.order ?? payload.data;
         if (!data || typeof data !== "object" || Array.isArray(data)) {
           return jsonResponse({ ok: false }, 400);
         }
 
-        if (String(payload.type || "") !== "pix.in.confirmation") {
+        const eventName = String(payload.event || payload.type || "").trim().toLowerCase();
+        if (eventName !== "approved" && eventName !== "pix.in.confirmation") {
           return jsonResponse({ ok: true, ignored: true }, 200);
         }
 
@@ -86,11 +94,14 @@ export const Route = createFileRoute("/api/webhooks/pagamento")({
           data.metadata && typeof data.metadata === "object" && !Array.isArray(data.metadata)
             ? (data.metadata as Record<string, unknown>)
             : {};
-        const orderId = String(meta.order_id || meta.orderId || "").trim();
+        const orderId = String(
+          meta.order_id || meta.orderId || data.external_id || data.externalId || "",
+        ).trim();
         const eventTransactionIds = [
+          data.transaction_code,
           data.transactionId,
           data.transaction_id,
-          data.id,
+          typeof data.id === "string" ? data.id : undefined,
           data.externalId,
           data.external_id,
         ]

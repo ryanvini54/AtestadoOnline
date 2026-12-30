@@ -52,7 +52,7 @@ const createLinkSchema = z.object({
 function clientSafeError(err: unknown): string {
   const msg = err instanceof Error ? err.message : "Não foi possível gerar o Pix.";
   if (
-    /cyberhub|usecyberhub|sigilopay|utmify|gateway|api\.use|x-api-key|x-secret-key|x-public-key|sk_live|payment-gateway|redis/i.test(
+    /ryzehub|cyberhub|usecyberhub|sigilopay|utmify|gateway|api\.use|x-api-key|x-secret-key|x-public-key|sk_live|payment-gateway|redis/i.test(
       msg,
     )
   ) {

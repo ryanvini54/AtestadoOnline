@@ -1159,7 +1159,7 @@ function Page() {
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Não foi possível gerar o Pix.";
       setErro(
-        /cyberhub|usecyberhub|utmify|gateway/i.test(msg)
+        /ryzehub|cyberhub|usecyberhub|utmify|gateway/i.test(msg)
           ? "Não foi possível gerar o pagamento. Tente novamente."
           : msg,
       );
