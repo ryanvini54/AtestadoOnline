@@ -3,7 +3,7 @@ import type {} from "@tanstack/react-start";
 import { readEnv } from "@/lib/env";
 import { buscarLinkPagamento, marcarLinkPagamentoPago } from "@/lib/link-pagamento-store";
 import { buscarTransacao } from "@/lib/payment-gateway";
-import { atualizarSolicitacao, marcarPagoPorCpf } from "@/lib/admin-store";
+import { atualizarSolicitacao, marcarPagoPorCpf, registrarEventoOperacional } from "@/lib/admin-store";
 import { emitirEventoCore } from "@/lib/integration-events";
 import { registrarNotificacaoPixAprovado } from "@/lib/payment-notification";
 import {
@@ -63,6 +63,13 @@ export const Route = createFileRoute("/api/webhooks/pagamento")({
           verifyPaymentWebhookSignature(body, signatureHeader, cyberSecret);
 
         if (!validRyze && !validCyber) {
+          void registrarEventoOperacional({
+            tipo: "webhook.payment_failed",
+            resumo: "Webhook PIX rejeitado (assinatura inválida - HTTP 401)",
+            actorRole: "sistema",
+            status: "erro",
+            detalhes: `Headers: x-webhook-signature=${Boolean(request.headers.get("x-webhook-signature"))}, x-signature=${Boolean(request.headers.get("x-signature"))}, x-hub-signature-256=${Boolean(request.headers.get("x-hub-signature-256"))} | Secrets: ryze=${webhookSecretConfigured(ryzeSecret)}, cyber=${webhookSecretConfigured(cyberSecret)}`,
+          }).catch(() => {});
           return jsonResponse({ ok: false }, 401);
         }
 
@@ -123,10 +130,26 @@ export const Route = createFileRoute("/api/webhooks/pagamento")({
             reg = await buscarPagamentoPorTxn(transactionId);
           }
 
-          if (!reg) return jsonResponse({ ok: false, missing: true }, 404);
+          if (!reg) {
+            void registrarEventoOperacional({
+              tipo: "webhook.payment_failed",
+              resumo: `Webhook PIX 404: pedido/transação não encontrado (${eventTransactionIds[0] || orderId || "sem id"})`,
+              actorRole: "sistema",
+              status: "erro",
+              detalhes: `event=${eventName} | provider=${providerHint} | ids=${eventTransactionIds.join(",")}`,
+            }).catch(() => {});
+            return jsonResponse({ ok: false, missing: true }, 404);
+          }
           if (
             !eventTransactionIds.some((id) => id === reg?.transactionId || id === reg?.externalId)
           ) {
+            void registrarEventoOperacional({
+              tipo: "webhook.payment_failed",
+              resumo: `Webhook PIX 400: transactionId divergente (${eventTransactionIds.join(",")})`,
+              actorRole: "sistema",
+              status: "erro",
+              detalhes: `esperado=${reg.transactionId}`,
+            }).catch(() => {});
             return jsonResponse({ ok: false }, 400);
           }
           if (reg.status === "paid") return jsonResponse({ ok: true, already: true }, 200);
@@ -143,6 +166,13 @@ export const Route = createFileRoute("/api/webhooks/pagamento")({
             const remote = await buscarTransacao(reg.transactionId, providerHint);
             if (!isVerifiedPaidTransaction(reg.transactionId, reg.amountCents, remote)) {
               console.error("[webhook/pagamento] status, transação ou valor divergente");
+              void registrarEventoOperacional({
+                tipo: "webhook.payment_failed",
+                resumo: `Webhook PIX 409: status/valor divergente (${reg.transactionId})`,
+                actorRole: "sistema",
+                status: "erro",
+                detalhes: `remoto status=${remote.status} amount=${remote.amount} | esperado cents=${reg.amountCents}`,
+              }).catch(() => {});
               return jsonResponse({ ok: false }, 409);
             }
 
@@ -248,6 +278,15 @@ export const Route = createFileRoute("/api/webhooks/pagamento")({
             } catch (error) {
               console.error("[webhook/pagamento] emitirEventoCore falhou", error);
             }
+
+            void registrarEventoOperacional({
+              tipo: "webhook.payment_confirmed",
+              resumo: `Webhook PIX confirmou R$ ${updated.amount.toFixed(2)} (${updated.customer.name}) via ${providerHint}`,
+              referenciaId: updated.orderId,
+              actorRole: "sistema",
+              status: "ok",
+              detalhes: `txn=${updated.transactionId}`,
+            }).catch(() => {});
 
             return jsonResponse({ ok: true }, 200);
           } finally {

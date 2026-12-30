@@ -10,6 +10,7 @@ import {
   listarAcessos,
   listarEventosOperacionais,
   listarSolicitacoes,
+  marcarPagoPorCpf,
   mascararCpfAdmin,
   registrarAcesso,
   registrarEventoOperacional,
@@ -22,7 +23,11 @@ import { loginAdmin } from "./admin-auth.ts";
 import { resolverAtorSessao, listarAdminUsers, buscarAdminUserPorId } from "./admin-users-store.ts";
 import { calcularResumoGatewayEquipe, sanitizarRankingVendedores } from "./admin-gateway-calc.ts";
 import { dateKeyBrazil, isInAdminPeriod, isTodayBrazil, shiftDateKey } from "./admin-period.ts";
-import { listarLinksPagamento } from "./link-pagamento-store.ts";
+import {
+  buscarLinkPagamento,
+  listarLinksPagamento,
+  marcarLinkPagamentoPago,
+} from "./link-pagamento-store.ts";
 import { listarConvites } from "./convite-store.ts";
 import { getHospitalById } from "./hospitais.ts";
 import { clientMeta } from "./request-meta.ts";
@@ -40,12 +45,22 @@ import {
 import { addDiasIso } from "./funnel-utils.ts";
 import { formatarPreco, precoPorDias } from "./precos-atestado.ts";
 import { hasDurableRedis, redisEnvDebug } from "./redis.ts";
-import { listarPagamentos } from "./pagamento-store.ts";
+import {
+  acquirePagamentoConfirmationLock,
+  atualizarPagamento,
+  listarPagamentos,
+  releasePagamentoConfirmationLock,
+} from "./pagamento-store.ts";
+import { toUtmifyUtc } from "./utmify.ts";
+import { isVerifiedPaidTransaction } from "./payment-webhook-security.ts";
+import { registrarNotificacaoPixAprovado } from "./payment-notification.ts";
+import { reconcileVerifiedPaymentToX1Sale } from "./x1-sales-store.ts";
 import { ETAPAS_FUNIL, labelEtapaFunil, numeroEtapaDePath } from "./funnel-etapas.ts";
 import { readEnv } from "./env.ts";
 import { emitirEventoCore, obterSaudeOutboxCore, reprocessarEventosFalhos } from "./integration-events.ts";
 import { validateCpfFormatAndDigits } from "./cpf-validation.ts";
 import {
+  buscarTransacao,
   getPaymentGatewayStatus,
   setActivePaymentGateway,
   testarConexaoGateway,
@@ -1525,4 +1540,102 @@ export const adminTestarGateway = createServerFn({ method: "POST" })
     exigirSessao(data.session);
     const res = await testarConexaoGateway(data.provider);
     return { success: true as const, ...res };
+  });
+
+export const adminSincronizarPagamentosPendentes = createServerFn({ method: "POST" })
+  .validator((d: unknown) => z.object({ session: z.string().min(1) }).parse(d))
+  .handler(async ({ data }) => {
+    exigirSessao(data.session);
+    const todos = await listarPagamentos();
+    const limite = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const pendentes = todos.filter(
+      (p) => p.status === "pending" && p.transactionId && Date.parse(p.createdAt || "") >= limite,
+    );
+
+    let verificados = 0;
+    let confirmados = 0;
+    let erros = 0;
+
+    for (const p of pendentes.slice(0, 40)) {
+      verificados++;
+      try {
+        const remote = await buscarTransacao(p.transactionId);
+        if (!isVerifiedPaidTransaction(p.transactionId, p.amountCents, remote)) continue;
+
+        const lockToken = await acquirePagamentoConfirmationLock(p.orderId);
+        if (!lockToken) continue;
+        try {
+          const paidAt = remote.paidAt || new Date().toISOString();
+          const fee = remote.feeAmount ?? p.feeAmount;
+          const net = remote.netAmount ?? Math.max(0, p.amount - fee);
+          const updated = await atualizarPagamento(p.orderId, {
+            status: "paid",
+            paidAt,
+            paidAtUtc: toUtmifyUtc(paidAt),
+            feeAmount: fee,
+            netAmount: net,
+          });
+          if (!updated) continue;
+
+          confirmados++;
+          let vendedorId = updated.criadoPorId || "";
+          let vendedorNome = updated.criadoPorNome || "";
+          if (updated.pixLinkCode) {
+            if (!vendedorNome || !vendedorId) {
+              const linkRec = await buscarLinkPagamento(updated.pixLinkCode);
+              vendedorId = vendedorId || linkRec?.criadoPorId || "";
+              vendedorNome = vendedorNome || linkRec?.criadoPorNome || "";
+            }
+            await marcarLinkPagamentoPago(updated.pixLinkCode, updated.transactionId, paidAt);
+          }
+
+          await registrarNotificacaoPixAprovado({
+            orderId: updated.orderId,
+            amount: updated.amount,
+            vendedorId: vendedorId || null,
+            vendedorNome,
+            clienteNome: updated.customer.name,
+          });
+
+          const document = updated.customer.document.replace(/\D/g, "");
+          if (updated.solicitacaoId) {
+            await atualizarSolicitacao(updated.solicitacaoId, { status: "pago" });
+          } else if (document.length === 11) {
+            await marcarPagoPorCpf(document);
+          }
+
+          await reconcileVerifiedPaymentToX1Sale({
+            orderId: updated.orderId,
+            transactionId: updated.transactionId,
+            amountCents: updated.amountCents,
+            feeCents: Math.round((fee || 0) * 100),
+            paidAt,
+            customerPhone: updated.customer.phone,
+            customerEmail: updated.customer.email,
+          });
+
+          await registrarEventoOperacional({
+            tipo: "payment.synced_manual",
+            resumo: `Pix pendente confirmado via sincronização: R$ ${updated.amount.toFixed(2)} (${updated.customer.name})`,
+            referenciaId: updated.orderId,
+            actorId: "owner",
+            actorNome: "Administrador",
+            actorRole: "owner",
+            status: "ok",
+            detalhes: `txn=${updated.transactionId}`,
+          });
+        } finally {
+          await releasePagamentoConfirmationLock(p.orderId, lockToken).catch(() => {});
+        }
+      } catch {
+        erros++;
+      }
+    }
+
+    return {
+      success: true as const,
+      verificados,
+      confirmados,
+      erros,
+    };
   });

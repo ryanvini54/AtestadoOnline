@@ -4,6 +4,7 @@ import {
   adminObterConfigGateway,
   adminObterSaudeIntegracoes,
   adminReprocessarOutboxCrm,
+  adminSincronizarPagamentosPendentes,
   adminTestarGateway,
 } from "@/lib/admin.functions";
 
@@ -17,6 +18,7 @@ export function AdminIntegrationsHealth({ session }: { session: string }) {
   const [busyRetry, setBusyRetry] = useState(false);
   const [busyGateway, setBusyGateway] = useState<"" | "ryzehub" | "cyberhub">("");
   const [testingGateway, setTestingGateway] = useState<"" | "ryzehub" | "cyberhub">("");
+  const [syncingPix, setSyncingPix] = useState(false);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
 
@@ -86,6 +88,22 @@ export function AdminIntegrationsHealth({ session }: { session: string }) {
       setErr(e instanceof Error ? e.message : "Erro ao testar gateway.");
     } finally {
       setTestingGateway("");
+    }
+  }
+
+  async function onSincronizarPixPendentes() {
+    setSyncingPix(true);
+    setMsg("");
+    setErr("");
+    try {
+      const res = await adminSincronizarPagamentosPendentes({ data: { session } });
+      setMsg(
+        `Sincronização concluída: ${res.verificados} Pix pendente(s) verificado(s), ${res.confirmados} pagamento(s) confirmado(s) agora.`,
+      );
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Erro ao sincronizar pagamentos pendentes.");
+    } finally {
+      setSyncingPix(false);
     }
   }
 
@@ -166,6 +184,14 @@ export function AdminIntegrationsHealth({ session }: { session: string }) {
             <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
               Ativa: {gatewayCfg.activeProvider === "ryzehub" ? "RyzeHub Payments" : "CyberHub"}
             </span>
+            <button
+              type="button"
+              disabled={syncingPix}
+              onClick={() => void onSincronizarPixPendentes()}
+              className="rounded-lg border border-[#00995D] bg-white px-3 py-1 text-xs font-semibold text-[#00995D] hover:bg-emerald-50 disabled:opacity-50"
+            >
+              {syncingPix ? "Sincronizando…" : "Sincronizar Pix pendentes"}
+            </button>
           </div>
 
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
