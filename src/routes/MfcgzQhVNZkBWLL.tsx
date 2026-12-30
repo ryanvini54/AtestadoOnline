@@ -12,6 +12,7 @@ import {
   YAxis,
 } from "recharts";
 import {
+  adminAlterarGatewayAtivo,
   adminAtribuirVendedorLead,
   adminCriarManual,
   adminDashboard,
@@ -22,6 +23,7 @@ import {
   adminLogin,
   adminMarcarStatus,
   adminObterCodigoValidacao,
+  adminObterConfigGateway,
   adminObterPushConfig,
   adminRegistrarPushSubscription,
   adminRemoverPushSubscription,
@@ -2646,6 +2648,8 @@ function FormularioLinkPagamento({
   const [copiado, setCopiado] = useState("");
   const [busy, setBusy] = useState(false);
   const [reloading, setReloading] = useState(false);
+  const [gatewayAtivo, setGatewayAtivo] = useState<"ryzehub" | "cyberhub">("ryzehub");
+  const [trocandoGateway, setTrocandoGateway] = useState(false);
 
   const diasBruto =
     form.diasSelect === "custom" ? Number(form.diasCustom) : Number(form.diasSelect);
@@ -2671,7 +2675,25 @@ function FormularioLinkPagamento({
 
   useEffect(() => {
     void carregarLinks();
-  }, [carregarLinks]);
+    void adminObterConfigGateway({ data: { session } })
+      .then((gw) => {
+        if (gw.success) setGatewayAtivo(gw.activeProvider);
+      })
+      .catch(() => {});
+  }, [carregarLinks, session]);
+
+  async function trocarGateway(provider: "ryzehub" | "cyberhub") {
+    setTrocandoGateway(true);
+    setErroLocal("");
+    try {
+      const gw = await adminAlterarGatewayAtivo({ data: { session, provider } });
+      if (gw.success) setGatewayAtivo(gw.activeProvider);
+    } catch (error) {
+      setErroLocal(error instanceof Error ? error.message : "Erro ao alterar gateway.");
+    } finally {
+      setTrocandoGateway(false);
+    }
+  }
 
   async function copiar(text: string, code: string) {
     try {
@@ -2845,14 +2867,30 @@ function FormularioLinkPagamento({
           </label>
 
           <label className="text-sm font-medium text-slate-700">
-            Conta de pagamento
-            <input className={fieldClass()} value="RyzeHub (PIX)" readOnly />
+            Gateway PIX ativa
+            {isOwner ? (
+              <select
+                className={fieldClass()}
+                value={gatewayAtivo}
+                disabled={trocandoGateway}
+                onChange={(e) => void trocarGateway(e.target.value as "ryzehub" | "cyberhub")}
+              >
+                <option value="ryzehub">RyzeHub (PIX)</option>
+                <option value="cyberhub">CyberHub (PIX)</option>
+              </select>
+            ) : (
+              <input
+                className={fieldClass()}
+                value={gatewayAtivo === "ryzehub" ? "RyzeHub (PIX)" : "CyberHub (PIX)"}
+                readOnly
+              />
+            )}
           </label>
         </div>
 
         <div className="mt-4 rounded-xl border border-emerald-100 bg-emerald-50/70 px-3 py-3 text-sm text-slate-700">
           Resumo: <strong>{labelDias(dias)}</strong> · <strong>{formatarPreco(valor)}</strong> ·{" "}
-          RyzeHub (PIX)
+          {gatewayAtivo === "ryzehub" ? "RyzeHub (PIX)" : "CyberHub (PIX)"}
         </div>
 
         {erroLocal ? (
@@ -2954,7 +2992,7 @@ function FormularioLinkPagamento({
                     </span>
                   </div>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    {item.days}d · {formatarPreco(item.amount)} · RyzeHub · /pagar/{item.code}
+                    {item.days}d · {formatarPreco(item.amount)} · /pagar/{item.code}
                     {isOwner && item.criadoPorNome ? ` · por ${item.criadoPorNome}` : ""}
                   </p>
                 </div>

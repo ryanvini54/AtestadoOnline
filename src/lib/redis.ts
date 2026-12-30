@@ -79,4 +79,5 @@ export const REDIS_KEYS = {
   adminPushSubscriptions: "meuatestado:admin-push-subs-v1",
   adminPushVapid: "meuatestado:admin-push-vapid-v1",
   cashClosing: "meuatestado:cash-closing-v1",
+  paymentGatewayConfig: "meuatestado:payment-gateway-v1",
 } as const;

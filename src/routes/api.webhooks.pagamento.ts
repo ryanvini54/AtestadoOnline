@@ -32,20 +32,17 @@ function jsonResponse(body: Record<string, unknown>, status: number) {
 }
 
 /**
- * Webhook de confirmação PIX (RyzeHub Payments API REST v1).
- * Configure no painel da RyzeHub: POST https://www.meuatestado.co/api/webhooks/pagamento
- * Evento: approved (também compatível com pix.in.confirmation)
+ * Webhook de confirmação PIX (RyzeHub Payments + CyberHub).
+ * Configure no painel da gateway: POST https://www.meuatestado.co/api/webhooks/pagamento
  */
 export const Route = createFileRoute("/api/webhooks/pagamento")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const secret =
-          readEnv("RYZEHUB_WEBHOOK_SECRET") ||
-          readEnv("GATEWAY_WEBHOOK_SECRET") ||
-          readEnv("CYBERHUB_WEBHOOK_SECRET");
-        if (!webhookSecretConfigured(secret)) {
-          console.error("[webhook/pagamento] RYZEHUB_WEBHOOK_SECRET ausente ou fraca");
+        const ryzeSecret = readEnv("RYZEHUB_WEBHOOK_SECRET") || readEnv("GATEWAY_WEBHOOK_SECRET");
+        const cyberSecret = readEnv("CYBERHUB_WEBHOOK_SECRET") || readEnv("GATEWAY_WEBHOOK_SECRET");
+        if (!webhookSecretConfigured(ryzeSecret) && !webhookSecretConfigured(cyberSecret)) {
+          console.error("[webhook/pagamento] RYZEHUB_WEBHOOK_SECRET / CYBERHUB_WEBHOOK_SECRET ausente");
           return jsonResponse({ ok: false }, 503);
         }
 
@@ -57,7 +54,15 @@ export const Route = createFileRoute("/api/webhooks/pagamento")({
           request.headers.get("x-webhook-signature") ||
           request.headers.get("x-signature") ||
           request.headers.get("x-hub-signature-256");
-        if (!verifyPaymentWebhookSignature(body, signatureHeader, secret)) {
+
+        const validRyze =
+          webhookSecretConfigured(ryzeSecret) &&
+          verifyPaymentWebhookSignature(body, signatureHeader, ryzeSecret);
+        const validCyber =
+          webhookSecretConfigured(cyberSecret) &&
+          verifyPaymentWebhookSignature(body, signatureHeader, cyberSecret);
+
+        if (!validRyze && !validCyber) {
           return jsonResponse({ ok: false }, 401);
         }
 
@@ -80,6 +85,8 @@ export const Route = createFileRoute("/api/webhooks/pagamento")({
           return jsonResponse({ ok: false }, 400);
         }
 
+        const isRyzePayload = Boolean(payload.order || payload.event);
+        const providerHint = isRyzePayload ? "ryzehub" : validCyber ? "cyberhub" : "ryzehub";
         const data = payload.order ?? payload.data;
         if (!data || typeof data !== "object" || Array.isArray(data)) {
           return jsonResponse({ ok: false }, 400);
@@ -133,7 +140,7 @@ export const Route = createFileRoute("/api/webhooks/pagamento")({
             if (!reg) return jsonResponse({ ok: false, missing: true }, 404);
             if (reg.status === "paid") return jsonResponse({ ok: true, already: true }, 200);
 
-            const remote = await buscarTransacao(reg.transactionId);
+            const remote = await buscarTransacao(reg.transactionId, providerHint);
             if (!isVerifiedPaidTransaction(reg.transactionId, reg.amountCents, remote)) {
               console.error("[webhook/pagamento] status, transação ou valor divergente");
               return jsonResponse({ ok: false }, 409);

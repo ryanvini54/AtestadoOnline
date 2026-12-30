@@ -1,12 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
-import { adminObterSaudeIntegracoes, adminReprocessarOutboxCrm } from "@/lib/admin.functions";
+import {
+  adminAlterarGatewayAtivo,
+  adminObterConfigGateway,
+  adminObterSaudeIntegracoes,
+  adminReprocessarOutboxCrm,
+} from "@/lib/admin.functions";
 
 type HealthData = Awaited<ReturnType<typeof adminObterSaudeIntegracoes>>;
+type GatewayConfigData = Awaited<ReturnType<typeof adminObterConfigGateway>>;
 
 export function AdminIntegrationsHealth({ session }: { session: string }) {
   const [data, setData] = useState<HealthData | null>(null);
+  const [gatewayCfg, setGatewayCfg] = useState<GatewayConfigData | null>(null);
   const [loading, setLoading] = useState(false);
   const [busyRetry, setBusyRetry] = useState(false);
+  const [busyGateway, setBusyGateway] = useState<"" | "ryzehub" | "cyberhub">("");
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
 
@@ -14,14 +22,35 @@ export function AdminIntegrationsHealth({ session }: { session: string }) {
     setLoading(true);
     setErr("");
     try {
-      const res = await adminObterSaudeIntegracoes({ data: { session } });
+      const [res, gw] = await Promise.all([
+        adminObterSaudeIntegracoes({ data: { session } }),
+        adminObterConfigGateway({ data: { session } }),
+      ]);
       setData(res);
+      setGatewayCfg(gw);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Erro ao verificar integrações.");
     } finally {
       setLoading(false);
     }
   }, [session]);
+
+  async function onTrocarGateway(provider: "ryzehub" | "cyberhub") {
+    setBusyGateway(provider);
+    setMsg("");
+    setErr("");
+    try {
+      const res = await adminAlterarGatewayAtivo({ data: { session, provider } });
+      setGatewayCfg(res);
+      setMsg(
+        `Gateway PIX alterado para ${provider === "ryzehub" ? "RyzeHub Payments" : "CyberHub"}. Checkout e links já estão usando esta conta.`,
+      );
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Erro ao alterar gateway.");
+    } finally {
+      setBusyGateway("");
+    }
+  }
 
   useEffect(() => {
     void carregar();
@@ -84,6 +113,82 @@ export function AdminIntegrationsHealth({ session }: { session: string }) {
         <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700">
           {err}
         </div>
+      ) : null}
+
+      {gatewayCfg ? (
+        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Gateway PIX Ativa (Checkout do site &amp; Links de pagamento)
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Escolha qual gateway gera novos pagamentos PIX agora. Webhooks das duas continuam ativos.
+              </p>
+            </div>
+            <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
+              Ativa: {gatewayCfg.activeProvider === "ryzehub" ? "RyzeHub Payments" : "CyberHub"}
+            </span>
+          </div>
+
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            {(["ryzehub", "cyberhub"] as const).map((id) => {
+              const p = gatewayCfg.providers[id];
+              const isActive = gatewayCfg.activeProvider === id;
+              return (
+                <div
+                  key={id}
+                  className={`rounded-xl border p-4 transition ${
+                    isActive
+                      ? "border-[#00995D] bg-emerald-50/40"
+                      : "border-slate-200 bg-slate-50/40"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-bold text-slate-900">{p.label}</p>
+                      <p className="font-mono text-[11px] text-slate-400">{p.apiBase}</p>
+                    </div>
+                    {isActive ? (
+                      <span className="rounded-full bg-[#00995D] px-2.5 py-0.5 text-[10px] font-bold uppercase text-white">
+                        Ativa agora
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyGateway !== ""}
+                        onClick={() => void onTrocarGateway(id)}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:border-[#00995D] hover:text-[#00995D] disabled:opacity-50"
+                      >
+                        {busyGateway === id ? "Ativando…" : `Usar ${p.label.split(" ")[0]}`}
+                      </button>
+                    )}
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
+                    <span
+                      className={`rounded px-2 py-0.5 font-semibold ${
+                        p.apiKeyConfigured
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-amber-100 text-amber-900"
+                      }`}
+                    >
+                      API Key: {p.apiKeyConfigured ? "Configurada" : "Pendente na Vercel"}
+                    </span>
+                    <span
+                      className={`rounded px-2 py-0.5 font-semibold ${
+                        p.webhookSecretConfigured
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-amber-100 text-amber-900"
+                      }`}
+                    >
+                      Webhook Secret: {p.webhookSecretConfigured ? "Configurado" : "Pendente na Vercel"}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       ) : null}
 
       {data?.success ? (

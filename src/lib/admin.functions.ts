@@ -45,6 +45,10 @@ import { ETAPAS_FUNIL, labelEtapaFunil, numeroEtapaDePath } from "./funnel-etapa
 import { readEnv } from "./env.ts";
 import { emitirEventoCore, obterSaudeOutboxCore, reprocessarEventosFalhos } from "./integration-events.ts";
 import { validateCpfFormatAndDigits } from "./cpf-validation.ts";
+import {
+  getPaymentGatewayStatus,
+  setActivePaymentGateway,
+} from "./payment-gateway.ts";
 
 function exigirSessao(session: string) {
   if (!validarSessaoAdmin(session)) {
@@ -1469,4 +1473,40 @@ export const adminListarLogs = createServerFn({ method: "POST" })
         hoje,
       },
     };
+  });
+
+export const adminObterConfigGateway = createServerFn({ method: "POST" })
+  .validator((d: unknown) => z.object({ session: z.string().min(1) }).parse(d))
+  .handler(async ({ data }) => {
+    const actor = await resolverAtorSessao(data.session);
+    if (!actor) {
+      throw new Error("AUTH_REQUIRED: Sessão admin inválida ou expirada");
+    }
+    const status = await getPaymentGatewayStatus();
+    return { success: true as const, ...status };
+  });
+
+export const adminAlterarGatewayAtivo = createServerFn({ method: "POST" })
+  .validator((d: unknown) =>
+    z
+      .object({
+        session: z.string().min(1),
+        provider: z.enum(["ryzehub", "cyberhub"]),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }) => {
+    exigirSessao(data.session);
+    await setActivePaymentGateway(data.provider);
+    await registrarEventoOperacional({
+      tipo: "payment_gateway.switched",
+      resumo: `Gateway PIX alterado para ${data.provider === "ryzehub" ? "RyzeHub Payments" : "CyberHub"}`,
+      actorId: "owner",
+      actorNome: "Administrador",
+      actorEmail: "admin",
+      actorRole: "owner",
+      status: "ok",
+    }).catch(() => {});
+    const status = await getPaymentGatewayStatus();
+    return { success: true as const, ...status };
   });

@@ -1,16 +1,93 @@
 import QRCode from "qrcode";
 import { readEnv } from "./env.ts";
+import { getRedis, REDIS_KEYS } from "./redis.ts";
 
-const API_BASE = "https://api.ryzehubpayments.com";
+export type PaymentGatewayProvider = "ryzehub" | "cyberhub";
 
-function apiKey(): string {
-  const key =
-    readEnv("RYZEHUB_API_KEY") ||
-    readEnv("GATEWAY_API_KEY") ||
-    readEnv("PAYMENT_API_KEY") ||
-    readEnv("CYBERHUB_API_KEY");
-  if (!key) throw new Error("Pagamento indisponível no momento. Tente novamente.");
-  return key;
+const RYZEHUB_API_BASE = "https://api.ryzehubpayments.com";
+const CYBERHUB_API_BASE = "https://api.usecyberhub.com/v1";
+
+const g = globalThis as typeof globalThis & {
+  __meuatestadoActivePaymentGateway?: PaymentGatewayProvider;
+};
+
+function ryzeApiKey(): string | undefined {
+  return readEnv("RYZEHUB_API_KEY") || readEnv("GATEWAY_API_KEY") || readEnv("PAYMENT_API_KEY");
+}
+
+function cyberApiKey(): string | undefined {
+  return readEnv("CYBERHUB_API_KEY") || readEnv("GATEWAY_API_KEY") || readEnv("PAYMENT_API_KEY");
+}
+
+function normalizeProvider(raw: unknown): PaymentGatewayProvider | null {
+  if (raw === "ryzehub" || raw === "cyberhub") return raw;
+  return null;
+}
+
+export async function getActivePaymentGateway(): Promise<PaymentGatewayProvider> {
+  const redis = getRedis();
+  if (redis) {
+    try {
+      const saved = await redis.get<string | { provider?: string }>(REDIS_KEYS.paymentGatewayConfig);
+      const val = typeof saved === "string" ? saved : saved?.provider;
+      const norm = normalizeProvider(val);
+      if (norm) {
+        g.__meuatestadoActivePaymentGateway = norm;
+        return norm;
+      }
+    } catch (err) {
+      console.error("[payment-gateway] erro ao ler gateway ativo no Redis", err);
+    }
+  }
+  if (g.__meuatestadoActivePaymentGateway) {
+    return g.__meuatestadoActivePaymentGateway;
+  }
+  // Padrão: RyzeHub (ou CyberHub caso só a chave da CyberHub exista ainda)
+  if (!readEnv("RYZEHUB_API_KEY") && readEnv("CYBERHUB_API_KEY")) {
+    return "cyberhub";
+  }
+  return "ryzehub";
+}
+
+export async function setActivePaymentGateway(
+  provider: PaymentGatewayProvider,
+): Promise<PaymentGatewayProvider> {
+  g.__meuatestadoActivePaymentGateway = provider;
+  const redis = getRedis();
+  if (redis) {
+    try {
+      await redis.set(REDIS_KEYS.paymentGatewayConfig, {
+        provider,
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      console.error("[payment-gateway] erro ao salvar gateway ativo no Redis", err);
+    }
+  }
+  return provider;
+}
+
+export async function getPaymentGatewayStatus() {
+  const activeProvider = await getActivePaymentGateway();
+  return {
+    activeProvider,
+    providers: {
+      ryzehub: {
+        id: "ryzehub" as const,
+        label: "RyzeHub Payments",
+        apiBase: RYZEHUB_API_BASE,
+        apiKeyConfigured: Boolean(readEnv("RYZEHUB_API_KEY") || readEnv("GATEWAY_API_KEY") || readEnv("PAYMENT_API_KEY")),
+        webhookSecretConfigured: Boolean(readEnv("RYZEHUB_WEBHOOK_SECRET") || readEnv("GATEWAY_WEBHOOK_SECRET")),
+      },
+      cyberhub: {
+        id: "cyberhub" as const,
+        label: "CyberHub",
+        apiBase: CYBERHUB_API_BASE,
+        apiKeyConfigured: Boolean(readEnv("CYBERHUB_API_KEY") || readEnv("GATEWAY_API_KEY") || readEnv("PAYMENT_API_KEY")),
+        webhookSecretConfigured: Boolean(readEnv("CYBERHUB_WEBHOOK_SECRET") || readEnv("GATEWAY_WEBHOOK_SECRET")),
+      },
+    },
+  };
 }
 
 function defaultPostbackUrl(): string | undefined {
@@ -51,6 +128,7 @@ export type CriarPixInput = {
 
 export type CriarPixResult = {
   id: string;
+  provider?: PaymentGatewayProvider;
   externalId?: string;
   referenceCode?: string;
   status: string;
@@ -74,10 +152,24 @@ function phoneBr(phone: string) {
   return d;
 }
 
+function phoneIntl(phone: string) {
+  let d = digits(phone);
+  if (d.length >= 10 && d.length <= 11) d = `55${d}`;
+  return d;
+}
+
 function buildRyzeMetadata(
   raw: Record<string, string | number | boolean | null | undefined>,
 ): Record<string, unknown> {
-  const utmKeys = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "src", "sck"] as const;
+  const utmKeys = [
+    "utm_source",
+    "utm_medium",
+    "utm_campaign",
+    "utm_content",
+    "utm_term",
+    "src",
+    "sck",
+  ] as const;
   const utm: Record<string, string> = {};
   const extra: Record<string, string | number | boolean> = {};
 
@@ -93,9 +185,9 @@ function buildRyzeMetadata(
   return Object.keys(utm).length > 0 ? { ...extra, utm } : extra;
 }
 
-export async function criarTransacaoPix(input: CriarPixInput): Promise<CriarPixResult> {
-  const amount = Math.round(input.amount * 100) / 100;
-  if (!(amount >= 0.01)) throw new Error("Valor de pagamento inválido.");
+async function criarTransacaoRyzeHub(input: CriarPixInput, amount: number): Promise<CriarPixResult> {
+  const key = ryzeApiKey();
+  if (!key) throw new Error("Pagamento indisponível no momento. Tente novamente.");
 
   const customerDocument = digits(input.customerDocument);
   const productName = input.description.trim() || "Meu Atestado";
@@ -114,11 +206,11 @@ export async function criarTransacaoPix(input: CriarPixInput): Promise<CriarPixR
     ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
   };
 
-  const res = await fetch(`${API_BASE}/api/pix`, {
+  const res = await fetch(`${RYZEHUB_API_BASE}/api/pix`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "X-Api-Key": apiKey(),
+      "X-Api-Key": key,
     },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(15_000),
@@ -172,6 +264,7 @@ export async function criarTransacaoPix(input: CriarPixInput): Promise<CriarPixR
 
   return {
     id: data.id,
+    provider: "ryzehub",
     externalId: data.external_id || data.externalId,
     referenceCode: data.referenceCode,
     status: (data.status || "PENDING").toUpperCase(),
@@ -184,7 +277,110 @@ export async function criarTransacaoPix(input: CriarPixInput): Promise<CriarPixR
   };
 }
 
-export async function buscarTransacao(id: string): Promise<{
+async function criarTransacaoCyberHub(input: CriarPixInput, amount: number): Promise<CriarPixResult> {
+  const key = cyberApiKey();
+  if (!key) throw new Error("Pagamento indisponível no momento. Tente novamente.");
+
+  const customerDocument = digits(input.customerDocument);
+  const customerDocumentType =
+    customerDocument.length === 14 ? ("cnpj" as const) : ("cpf" as const);
+
+  const body = {
+    amount,
+    customerName: input.customerName.trim(),
+    customerEmail: input.customerEmail.trim().toLowerCase(),
+    customerPhone: phoneIntl(input.customerPhone),
+    customerDocument,
+    customerDocumentType,
+    description: input.description.trim() || "Meu Atestado",
+    metadata: Object.fromEntries(
+      Object.entries(input.metadata).filter(([, v]) => v !== undefined && v !== null && v !== ""),
+    ),
+  };
+
+  const res = await fetch(`${CYBERHUB_API_BASE}/payments/transactions`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-API-Key": key,
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000),
+  });
+
+  const text = await res.text();
+  if (!res.ok) sanitizeProviderError(res.status, text);
+
+  let json: {
+    success?: boolean;
+    data?: {
+      id?: string;
+      external_id?: string;
+      externalId?: string;
+      referenceCode?: string;
+      status?: string;
+      amount?: number;
+      createdAt?: string;
+      feeDetails?: { totalFee?: number };
+      netAmount?: number;
+      pix?: { qrCode?: { emv?: string; image?: string | null } };
+    };
+  };
+  try {
+    json = JSON.parse(text) as typeof json;
+  } catch {
+    sanitizeProviderError(res.status, text);
+  }
+
+  const data = json.data;
+  const emv = data?.pix?.qrCode?.emv?.trim();
+  if (!data?.id || !emv) {
+    console.error("[pagamento] resposta sem QR", text.slice(0, 400));
+    throw new Error("Não foi possível gerar o Pix. Tente novamente.");
+  }
+
+  let qrImage = data.pix?.qrCode?.image?.trim() || null;
+  if (!qrImage) {
+    try {
+      qrImage = await QRCode.toDataURL(emv, { width: 280, margin: 1 });
+    } catch {
+      qrImage = null;
+    }
+  }
+
+  const fee = Number(data.feeDetails?.totalFee ?? 0) || 0;
+  const net = Number(data.netAmount ?? amount - fee) || amount - fee;
+
+  return {
+    id: data.id,
+    provider: "cyberhub",
+    externalId: data.external_id || data.externalId,
+    referenceCode: data.referenceCode,
+    status: data.status || "PENDING",
+    amount: Number(data.amount ?? amount),
+    emv,
+    qrImage,
+    feeAmount: fee,
+    netAmount: Math.max(0, Math.round(net * 100) / 100),
+    createdAt: data.createdAt || new Date().toISOString(),
+  };
+}
+
+export async function criarTransacaoPix(input: CriarPixInput): Promise<CriarPixResult> {
+  const amount = Math.round(input.amount * 100) / 100;
+  if (!(amount >= 0.01)) throw new Error("Valor de pagamento inválido.");
+
+  const active = await getActivePaymentGateway();
+  if (active === "cyberhub") {
+    return criarTransacaoCyberHub(input, amount);
+  }
+  return criarTransacaoRyzeHub(input, amount);
+}
+
+async function buscarTransacaoNoProvedor(
+  id: string,
+  provider: PaymentGatewayProvider,
+): Promise<{
   id: string;
   status: string;
   amount: number;
@@ -192,8 +388,16 @@ export async function buscarTransacao(id: string): Promise<{
   netAmount?: number;
   paidAt?: string | null;
 }> {
-  const res = await fetch(`${API_BASE}/api/pix/transactions/${encodeURIComponent(id)}`, {
-    headers: { "X-Api-Key": apiKey() },
+  const key = provider === "ryzehub" ? ryzeApiKey() : cyberApiKey();
+  if (!key) throw new Error("Pagamento indisponível no momento. Tente novamente.");
+
+  const url =
+    provider === "ryzehub"
+      ? `${RYZEHUB_API_BASE}/api/pix/transactions/${encodeURIComponent(id)}`
+      : `${CYBERHUB_API_BASE}/payments/transactions/${encodeURIComponent(id)}`;
+
+  const res = await fetch(url, {
+    headers: provider === "ryzehub" ? { "X-Api-Key": key } : { "X-API-Key": key },
     signal: AbortSignal.timeout(10_000),
   });
   const text = await res.text();
@@ -221,4 +425,30 @@ export async function buscarTransacao(id: string): Promise<{
     netAmount: d.net_amount ?? d.netAmount,
     paidAt: d.paid_at ?? d.paidAt ?? null,
   };
+}
+
+export async function buscarTransacao(
+  id: string,
+  providerHint?: PaymentGatewayProvider,
+): Promise<{
+  id: string;
+  status: string;
+  amount: number;
+  feeAmount?: number;
+  netAmount?: number;
+  paidAt?: string | null;
+}> {
+  if (providerHint) {
+    return buscarTransacaoNoProvedor(id, providerHint);
+  }
+  const active = await getActivePaymentGateway();
+  const primary: PaymentGatewayProvider = id.startsWith("tx_") ? "ryzehub" : active;
+  try {
+    return await buscarTransacaoNoProvedor(id, primary);
+  } catch (err) {
+    const fallback: PaymentGatewayProvider = primary === "ryzehub" ? "cyberhub" : "ryzehub";
+    const fallbackKey = fallback === "ryzehub" ? ryzeApiKey() : cyberApiKey();
+    if (!fallbackKey) throw err;
+    return buscarTransacaoNoProvedor(id, fallback);
+  }
 }
