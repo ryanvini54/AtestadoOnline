@@ -631,9 +631,9 @@ function AdminDashboard() {
         if (data.role === "vendedor") {
           setTab((current) =>
             current === "leads" ||
-            current === "pagamento" ||
-            current === "link" ||
-            current === "manual"
+              current === "pagamento" ||
+              current === "link" ||
+              current === "manual"
               ? current
               : "leads",
           );
@@ -960,18 +960,25 @@ function AdminDashboard() {
 
   const leads = useMemo(() => {
     if (!dash || !("success" in dash) || !dash.success) return [] as Lead[];
-    const q = busca.trim().toLowerCase();
+    const norm = (v: string) =>
+      v
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase();
+    const q = norm(busca.trim());
+    const qDigits = q.replace(/\D/g, "");
     return dash.solicitacoes.filter((s) => {
       if (filtroStatus !== "todos" && s.status !== filtroStatus) return false;
       if (!q) return true;
       return (
-        s.paciente.toLowerCase().includes(q) ||
-        s.cpf.includes(q.replace(/\D/g, "")) ||
-        s.telefone.includes(q.replace(/\D/g, "")) ||
-        s.email.toLowerCase().includes(q) ||
-        s.cid.toLowerCase().includes(q) ||
-        s.hospitalNome.toLowerCase().includes(q) ||
-        (s.ultimaEtapaLabel || "").toLowerCase().includes(q)
+        norm(s.paciente).includes(q) ||
+        (qDigits.length > 0 && s.cpf.includes(qDigits)) ||
+        (qDigits.length > 0 && s.telefone.includes(qDigits)) ||
+        norm(s.email).includes(q) ||
+        norm(s.cid).includes(q) ||
+        norm(s.hospitalNome).includes(q) ||
+        norm(s.ultimaEtapaLabel || "").includes(q) ||
+        norm(s.criadoPorNome || "").includes(q)
       );
     });
   }, [dash, busca, filtroStatus]);
@@ -1063,13 +1070,13 @@ function AdminDashboard() {
       setLeadModal((prev) =>
         prev && prev.id === id
           ? {
-              ...prev,
-              criadoPorId: vendedorId,
-              criadoPorNome:
-                vendedorId === "owner"
-                  ? "Admin"
-                  : rankingVendedores.find((v) => v.id === vendedorId)?.nome || prev.criadoPorNome,
-            }
+            ...prev,
+            criadoPorId: vendedorId,
+            criadoPorNome:
+              vendedorId === "owner"
+                ? "Admin"
+                : rankingVendedores.find((v) => v.id === vendedorId)?.nome || prev.criadoPorNome,
+          }
           : prev,
       );
       await carregar(session);
@@ -1452,11 +1459,10 @@ function AdminDashboard() {
                 key={opt.key}
                 type="button"
                 onClick={() => setPeriodo(opt.key)}
-                className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition sm:px-3 ${
-                  periodo === opt.key
-                    ? "bg-[#00995D] text-white shadow-sm"
-                    : "text-slate-600 hover:bg-white hover:text-slate-900"
-                }`}
+                className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition sm:px-3 ${periodo === opt.key
+                  ? "bg-[#00995D] text-white shadow-sm"
+                  : "text-slate-600 hover:bg-white hover:text-slate-900"
+                  }`}
               >
                 {opt.label}
               </button>
@@ -1621,11 +1627,10 @@ function AdminDashboard() {
               {rankingVendedores.map((row) => (
                 <div
                   key={row.id}
-                  className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 ${
-                    row.isCurrentUser
-                      ? "border-[#00995D]/50 bg-emerald-50/70"
-                      : "border-slate-200 bg-slate-50/60"
-                  }`}
+                  className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 ${row.isCurrentUser
+                    ? "border-[#00995D]/50 bg-emerald-50/70"
+                    : "border-slate-200 bg-slate-50/60"
+                    }`}
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
                     <span
@@ -1792,13 +1797,12 @@ function AdminDashboard() {
                   {alertas.map((alerta) => (
                     <li
                       key={alerta.id}
-                      className={`rounded-lg border px-3 py-2 text-xs ${
-                        alerta.nivel === "critical"
-                          ? "border-red-200 bg-red-50 text-red-900"
-                          : alerta.nivel === "warning"
-                            ? "border-amber-200 bg-amber-50 text-amber-900"
-                            : "border-sky-200 bg-sky-50 text-sky-900"
-                      }`}
+                      className={`rounded-lg border px-3 py-2 text-xs ${alerta.nivel === "critical"
+                        ? "border-red-200 bg-red-50 text-red-900"
+                        : alerta.nivel === "warning"
+                          ? "border-amber-200 bg-amber-50 text-amber-900"
+                          : "border-sky-200 bg-sky-50 text-sky-900"
+                        }`}
                     >
                       <strong className="block">{alerta.titulo}</strong>
                       <span className="mt-0.5 block opacity-90">{alerta.descricao}</span>
@@ -1837,34 +1841,33 @@ function AdminDashboard() {
         <div className="mt-5 flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 sm:mt-6 sm:flex-wrap sm:overflow-visible sm:pb-0">
           {(isOwner
             ? ([
-                ["leads", `Clientes (${leads.length})`],
-                ["equipe", "Equipe / Acessos"],
-                ["caixa", "Fechamento de Caixa"],
-                ["x1", "Vendas X1"],
-                ["financeiro", "Financeiro"],
-                ["link", "Link cliente"],
-                ["pagamento", "Link pagar"],
-                ["manual", "Criar manual"],
-                ["cid", "Classificação CID"],
-                ["vendas", "Central de Vendas X1"],
-                ["integracoes", "Integrações & WhatsApp"],
-                ["logs", "Logs"],
-                ["acessos", `Triagem (${stats?.totalAcessos ?? 0})`],
-              ] as const)
+              ["leads", `Clientes (${leads.length})`],
+              ["equipe", "Equipe / Acessos"],
+              ["caixa", "Fechamento de Caixa"],
+              ["x1", "Vendas X1"],
+              ["financeiro", "Financeiro"],
+              ["link", "Link cliente"],
+              ["pagamento", "Link pagar"],
+              ["manual", "Criar manual"],
+              ["cid", "Classificação CID"],
+              ["vendas", "Central de Vendas X1"],
+              ["integracoes", "Integrações & WhatsApp"],
+              ["logs", "Logs"],
+              ["acessos", `Triagem (${stats?.totalAcessos ?? 0})`],
+            ] as const)
             : ([
-                ["leads", `Meus clientes (${leads.length})`],
-                ["pagamento", "Link pagar"],
-                ["link", "Link cliente"],
-                ["manual", "Criar manual"],
-              ] as const)
+              ["leads", `Meus clientes (${leads.length})`],
+              ["pagamento", "Link pagar"],
+              ["link", "Link cliente"],
+              ["manual", "Criar manual"],
+            ] as const)
           ).map(([id, label]) => (
             <button
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              className={`shrink-0 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold sm:px-4 sm:text-sm ${
-                tab === id ? "bg-[#00995D] text-white" : "border bg-white text-slate-700"
-              }`}
+              className={`shrink-0 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold sm:px-4 sm:text-sm ${tab === id ? "bg-[#00995D] text-white" : "border bg-white text-slate-700"
+                }`}
             >
               {label}
             </button>
@@ -2702,7 +2705,7 @@ function FormularioLinkPagamento({
       .then((gw) => {
         if (gw.success) setGatewayAtivo(gw.activeProvider);
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [carregarLinks, session]);
 
   async function trocarGateway(provider: "ryzehub" | "cyberhub") {
@@ -3084,17 +3087,17 @@ const MODELOS_PDF_MANUAL: {
   title: string;
   description: string;
 }[] = [
-  {
-    id: "hospital",
-    title: "Modelo 1 — Hospital",
-    description: "Mantém o fundo e a identidade visual atuais.",
-  },
-  {
-    id: "meuatestado",
-    title: "Modelo 2 — Meu Atestado",
-    description: "Mesmo conteúdo, com fundo personalizado da nossa marca.",
-  },
-];
+    {
+      id: "hospital",
+      title: "Modelo 1 — Hospital",
+      description: "Mantém o fundo e a identidade visual atuais.",
+    },
+    {
+      id: "meuatestado",
+      title: "Modelo 2 — Meu Atestado",
+      description: "Mesmo conteúdo, com fundo personalizado da nossa marca.",
+    },
+  ];
 
 function fieldClass() {
   return "mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[#00995D]/30";
@@ -3365,11 +3368,10 @@ function FormularioManual({
             {MODELOS_PDF_MANUAL.map((modelo) => (
               <label
                 key={modelo.id}
-                className={`flex cursor-pointer gap-3 rounded-xl border p-3 transition ${
-                  form.modeloPdf === modelo.id
-                    ? "border-[#00995D] bg-emerald-50"
-                    : "border-slate-200 bg-white hover:bg-slate-50"
-                }`}
+                className={`flex cursor-pointer gap-3 rounded-xl border p-3 transition ${form.modeloPdf === modelo.id
+                  ? "border-[#00995D] bg-emerald-50"
+                  : "border-slate-200 bg-white hover:bg-slate-50"
+                  }`}
               >
                 <input
                   type="radio"
@@ -3594,16 +3596,14 @@ function FormularioManual({
             role="switch"
             aria-checked={incluirQrCode}
             onClick={() => setIncluirQrCode((v) => !v)}
-            className={`flex w-full cursor-pointer items-start gap-3 rounded-xl border px-4 py-3.5 text-left transition ${
-              incluirQrCode
-                ? "border-[#00995D]/40 bg-[#f4fbf6]"
-                : "border-slate-200 bg-white hover:bg-slate-50"
-            }`}
+            className={`flex w-full cursor-pointer items-start gap-3 rounded-xl border px-4 py-3.5 text-left transition ${incluirQrCode
+              ? "border-[#00995D]/40 bg-[#f4fbf6]"
+              : "border-slate-200 bg-white hover:bg-slate-50"
+              }`}
           >
             <span
-              className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${
-                incluirQrCode ? "border-[#00995D]" : "border-slate-400"
-              }`}
+              className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${incluirQrCode ? "border-[#00995D]" : "border-slate-400"
+                }`}
             >
               {incluirQrCode ? <span className="h-2 w-2 rounded-full bg-[#00995D]" /> : null}
             </span>
@@ -3622,16 +3622,14 @@ function FormularioManual({
             role="switch"
             aria-checked={gerarComMarcaDagua}
             onClick={() => setGerarComMarcaDagua((v) => !v)}
-            className={`flex w-full cursor-pointer items-start gap-3 rounded-xl border px-4 py-3.5 text-left transition ${
-              gerarComMarcaDagua
-                ? "border-[#00995D]/40 bg-[#f4fbf6]"
-                : "border-slate-200 bg-white hover:bg-slate-50"
-            }`}
+            className={`flex w-full cursor-pointer items-start gap-3 rounded-xl border px-4 py-3.5 text-left transition ${gerarComMarcaDagua
+              ? "border-[#00995D]/40 bg-[#f4fbf6]"
+              : "border-slate-200 bg-white hover:bg-slate-50"
+              }`}
           >
             <span
-              className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${
-                gerarComMarcaDagua ? "border-[#00995D]" : "border-slate-400"
-              }`}
+              className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${gerarComMarcaDagua ? "border-[#00995D]" : "border-slate-400"
+                }`}
             >
               {gerarComMarcaDagua ? <span className="h-2 w-2 rounded-full bg-[#00995D]" /> : null}
             </span>
