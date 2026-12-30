@@ -24,14 +24,34 @@ export function AdminIntegrationsHealth({ session }: { session: string }) {
     setLoading(true);
     setErr("");
     try {
-      const [res, gw] = await Promise.all([
+      const [resSettled, gwSettled] = await Promise.allSettled([
         adminObterSaudeIntegracoes({ data: { session } }),
         adminObterConfigGateway({ data: { session } }),
       ]);
-      setData(res);
-      setGatewayCfg(gw);
+      if (resSettled.status === "fulfilled") {
+        setData(resSettled.value);
+      }
+      if (gwSettled.status === "fulfilled") {
+        setGatewayCfg(gwSettled.value);
+      }
+      if (resSettled.status === "rejected" && gwSettled.status === "rejected") {
+        const raw =
+          resSettled.reason instanceof Error
+            ? resSettled.reason.message
+            : "Erro ao verificar integrações.";
+        setErr(
+          raw.includes("<!doctype") || raw.includes("<html")
+            ? "Nova versão no ar — recarregue a página (F5) para atualizar o painel."
+            : raw,
+        );
+      }
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Erro ao verificar integrações.");
+      const raw = e instanceof Error ? e.message : "Erro ao verificar integrações.";
+      setErr(
+        raw.includes("<!doctype") || raw.includes("<html")
+          ? "Nova versão no ar — recarregue a página (F5) para atualizar o painel."
+          : raw,
+      );
     } finally {
       setLoading(false);
     }
