@@ -160,7 +160,11 @@ export async function testarConexaoGateway(
 
   try {
     const res = await fetch(url, {
-      headers: { "X-Api-Key": key },
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "MeuAtestado-Webhook/1.0",
+        "X-Api-Key": key,
+      },
       signal: AbortSignal.timeout(10_000),
     });
     const text = await res.text();
@@ -175,6 +179,14 @@ export async function testarConexaoGateway(
       return { ok: true, status: res.status, message: "Conexão OK! Chave aceita pela gateway." };
     }
     if (res.status === 403) {
+      if (/just a moment|cloudflare|cf-ray|challenge-platform/i.test(text)) {
+        return {
+          ok: false,
+          status: 403,
+          message:
+            "HTTP 403 — Bloqueio do Cloudflare ('Just a moment...') em api.ryzehubpayments.com. É preciso liberar /api/* no Cloudflare (desativar Bot Fight Mode / Challenge para chamadas de servidor).",
+        };
+      }
       return {
         ok: false,
         status: 403,
@@ -292,7 +304,9 @@ async function criarTransacaoRyzeHub(input: CriarPixInput, amount: number): Prom
   const res = await fetch(`${RYZEHUB_API_BASE}/api/pix`, {
     method: "POST",
     headers: {
+      Accept: "application/json",
       "Content-Type": "application/json",
+      "User-Agent": "MeuAtestado-Webhook/1.0",
       "X-Api-Key": key,
     },
     body: JSON.stringify(body),
@@ -480,7 +494,11 @@ async function buscarTransacaoNoProvedor(
       : `${CYBERHUB_API_BASE}/payments/transactions/${encodeURIComponent(id)}`;
 
   const res = await fetch(url, {
-    headers: provider === "ryzehub" ? { "X-Api-Key": key } : { "X-API-Key": key },
+    headers: {
+      Accept: "application/json",
+      "User-Agent": "MeuAtestado-Webhook/1.0",
+      "X-Api-Key": key,
+    },
     signal: AbortSignal.timeout(10_000),
   });
   const text = await res.text();
