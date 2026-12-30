@@ -2,6 +2,7 @@ import {
   adminAuthConfigured,
   criarSessaoAdmin,
   criarSessaoSubAdmin,
+  registrarEventoOperacional,
   verificarSenhaAdmin,
 } from "./admin-store.ts";
 import { clearAdminLoginAttempts, consumeAdminLoginAttempt } from "./admin-login-rate-limit.ts";
@@ -60,6 +61,16 @@ export async function loginAdmin(
   if (isOwnerAlias) {
     if (!verificarSenhaAdmin(password)) {
       console.warn("[adminLogin] tentativa de senha inválida");
+      void registrarEventoOperacional({
+        tipo: "auth.login_failed",
+        resumo: "Tentativa de login Admin falhou (senha incorreta)",
+        actorId: "owner",
+        actorNome: "Administrador",
+        actorEmail: email || "admin",
+        actorRole: "owner",
+        status: "erro",
+        ip: identity,
+      }).catch(() => {});
       return { success: false, message: "Senha incorreta" };
     }
 
@@ -69,6 +80,17 @@ export async function loginAdmin(
       console.error("[adminLogin] não foi possível limpar as tentativas", error);
       return { success: false, message: "Login administrativo indisponível." };
     }
+
+    void registrarEventoOperacional({
+      tipo: "auth.login_success",
+      resumo: "Administrador entrou no painel",
+      actorId: "owner",
+      actorNome: "Administrador",
+      actorEmail: "admin",
+      actorRole: "owner",
+      status: "ok",
+      ip: identity,
+    }).catch(() => {});
 
     return {
       success: true,
@@ -86,6 +108,23 @@ export async function loginAdmin(
   const subUser = await buscarAdminUserPorEmail(email);
   if (!subUser || !subUser.ativo || !verificarSenhaSubUser(password, subUser.passwordHash)) {
     console.warn("[adminLogin] tentativa de login de vendedor inválida", { email });
+    const motivo =
+      subUser && !subUser.ativo
+        ? "Acesso pausado pelo administrador"
+        : subUser
+          ? "Senha incorreta"
+          : "E-mail não cadastrado";
+    void registrarEventoOperacional({
+      tipo: "auth.login_failed",
+      resumo: `Login de vendedor falhou (${email}): ${motivo}`,
+      actorId: subUser?.id,
+      actorNome: subUser?.nome || email,
+      actorEmail: email,
+      actorRole: "vendedor",
+      status: "erro",
+      detalhes: motivo,
+      ip: identity,
+    }).catch(() => {});
     return {
       success: false,
       message:
@@ -102,6 +141,17 @@ export async function loginAdmin(
     console.error("[adminLogin] não foi possível finalizar login de vendedor", error);
     return { success: false, message: "Login administrativo indisponível." };
   }
+
+  void registrarEventoOperacional({
+    tipo: "auth.login_success",
+    resumo: `Vendedor ${subUser.nome} (${subUser.email}) entrou no painel`,
+    actorId: subUser.id,
+    actorNome: subUser.nome,
+    actorEmail: subUser.email,
+    actorRole: "vendedor",
+    status: "ok",
+    ip: identity,
+  }).catch(() => {});
 
   return {
     success: true,

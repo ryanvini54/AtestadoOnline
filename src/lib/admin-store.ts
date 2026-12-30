@@ -41,6 +41,13 @@ export type EventoOperacional = {
   tipo: string;
   resumo: string;
   referenciaId?: string;
+  actorId?: string;
+  actorNome?: string;
+  actorEmail?: string;
+  actorRole?: "owner" | "vendedor" | "sistema";
+  status?: "ok" | "erro" | "aviso";
+  detalhes?: string;
+  ip?: string;
   em: string;
 };
 
@@ -458,7 +465,7 @@ export function mascararCpfAdmin(cpf: string): string {
   return `***.${d.slice(3, 6)}.${d.slice(6, 9)}-**`;
 }
 
-const MAX_EVENTOS_ADMIN = 500;
+const MAX_EVENTOS_ADMIN = 2000;
 const globalEventosStore = globalThis as typeof globalThis & {
   __meuatestadoEventosAdmin?: EventoOperacional[];
 };
@@ -470,6 +477,13 @@ export async function registrarEventoOperacional(dados: Omit<EventoOperacional, 
     tipo: dados.tipo,
     resumo: dados.resumo,
     ...(dados.referenciaId ? { referenciaId: dados.referenciaId } : {}),
+    ...(dados.actorId ? { actorId: dados.actorId } : {}),
+    ...(dados.actorNome ? { actorNome: dados.actorNome } : {}),
+    ...(dados.actorEmail ? { actorEmail: dados.actorEmail } : {}),
+    ...(dados.actorRole ? { actorRole: dados.actorRole } : {}),
+    ...(dados.status ? { status: dados.status } : {}),
+    ...(dados.detalhes ? { detalhes: dados.detalhes } : {}),
+    ...(dados.ip ? { ip: dados.ip } : {}),
   };
 
   const mem = (globalEventosStore.__meuatestadoEventosAdmin ??= []);

@@ -168,21 +168,6 @@ export const adminDashboard = createServerFn({ method: "POST" })
 
     await reconciliarLeadsConvites();
 
-function leadPertenceAoVendedor(
-  s: { criadoPorId?: string; criadoPorEmail?: string },
-  actor: { userId: string; email: string },
-) {
-  if (s.criadoPorId === actor.userId) return true;
-  if (
-    s.criadoPorEmail &&
-    actor.email &&
-    s.criadoPorEmail.trim().toLowerCase() === actor.email.trim().toLowerCase()
-  ) {
-    return true;
-  }
-  return false;
-}
-
     if (actor.role === "vendedor") {
       const [todasSolicitacoes, resumoEquipe] = await Promise.all([
         listarSolicitacoes(),
@@ -605,6 +590,17 @@ export const adminGerarPdfFinal = createServerFn({ method: "POST" })
       });
     }
 
+    void registrarEventoOperacional({
+      tipo: data.somenteVisualizar ? "document.pdf_viewed" : "document.pdf_generated",
+      resumo: `${data.somenteVisualizar ? "PDF visualizado" : "PDF final baixado"} (${registro.paciente}) por ${actor.nome}`,
+      referenciaId: registro.id,
+      actorId: actor.userId,
+      actorNome: actor.nome,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      status: "ok",
+    }).catch(() => {});
+
     const nomeArquivo = `atestado-${registro.paciente
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
@@ -649,8 +645,14 @@ export const adminMarcarStatus = createServerFn({ method: "POST" })
     if (!updated) return { success: false as const, message: "Solicitação não encontrada" };
     await registrarEventoOperacional({
       tipo: "request.status_updated",
-      resumo: `Status da solicitação atualizado para ${data.status} por ${actor.nome}`,
+      resumo: `Status de ${updated.paciente} atualizado para ${data.status} por ${actor.nome}`,
       referenciaId: data.id,
+      actorId: actor.userId,
+      actorNome: actor.nome,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      status: "ok",
+      detalhes: `Status anterior: ${registro.status} -> Novo: ${data.status}`,
     });
     try {
       const eventType =
@@ -700,6 +702,16 @@ export const adminAtribuirVendedorLead = createServerFn({ method: "POST" })
         criadoPorEmail: "admin",
       });
       if (!updated) return { success: false as const, message: "Cliente não encontrado." };
+      await registrarEventoOperacional({
+        tipo: "request.assigned_seller",
+        resumo: `Cliente ${updated.paciente} movido para Site / Admin`,
+        referenciaId: data.id,
+        actorId: "owner",
+        actorNome: "Administrador",
+        actorEmail: "admin",
+        actorRole: "owner",
+        status: "ok",
+      });
       return { success: true as const };
     }
     const user = await buscarAdminUserPorId(data.vendedorId);
@@ -714,6 +726,12 @@ export const adminAtribuirVendedorLead = createServerFn({ method: "POST" })
       tipo: "request.assigned_seller",
       resumo: `Cliente ${updated.paciente} atribuído a ${user.nome}`,
       referenciaId: data.id,
+      actorId: "owner",
+      actorNome: "Administrador",
+      actorEmail: "admin",
+      actorRole: "owner",
+      status: "ok",
+      detalhes: `Responsável: ${user.nome} (${user.email})`,
     });
     return { success: true as const };
   });
@@ -738,6 +756,11 @@ export const adminExcluirLead = createServerFn({ method: "POST" })
       tipo: "request.deleted",
       resumo: `Cliente excluído (${registro.paciente}) por ${actor.nome}`,
       referenciaId: data.id,
+      actorId: actor.userId,
+      actorNome: actor.nome,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      status: "aviso",
     });
     return { success: true as const };
   });
@@ -1075,164 +1098,225 @@ const manualSchema = z.object({
 });
 
 export const adminCriarManual = createServerFn({ method: "POST" })
-  .validator((d: unknown) => manualSchema.parse(d))
-  .handler(async ({ data }) => {
-    const actor = await resolverAtorSessao(data.session);
+  .validator((d: unknown) => z.object({ session: z.string().min(1) }).passthrough().parse(d))
+  .handler(async ({ data: rawData }) => {
+    const actor = await resolverAtorSessao(rawData.session);
     if (!actor) {
       throw new Error("AUTH_REQUIRED: Sessão admin inválida ou expirada");
     }
-    const hospital = getHospitalById(data.hospitalId);
-    if (!hospital) return { success: false as const, message: "Hospital inválido" };
-
-    const dias = data.diasAfastamento;
-    const dataFim = dias <= 1 ? data.dataInicio : addDiasIso(data.dataInicio, dias - 1);
-    const cpf = data.cpf.replace(/\D/g, "");
-    const uf = data.uf.toUpperCase();
-    const cidadeUf = `${data.cidade.trim()} - ${uf}`;
-    const doencaTxt = textoDoencaNoAtestado(data.doenca, data.cid);
-
-    const clinicaNome =
-      data.clinicaNome.trim() ||
-      (hospital.layout === "unimed" ? `Unimed ${data.cidade.trim()}` : hospital.name);
-    const clinicaEndereco = data.clinicaEndereco.trim() || `Centro, ${data.cidade.trim()} - ${uf}`;
-
-    const input = {
-      hospitalId: data.hospitalId,
-      modeloPdf: data.modeloPdf,
-      tipoAtestado: data.tipoAtestado,
-      cid: data.cid,
-      doenca: data.doenca,
-      dataInicio: data.dataInicio,
-      dataFim,
-      horaChegada: data.horaChegada || "09:00",
-      horaSaida: "",
-      diasAfastamento: dias,
-      nome: data.nome.trim(),
-      dataNascimento: data.dataNascimento,
-      cpf,
-      email: data.email.trim(),
-      telefone: data.telefone.replace(/\D/g, ""),
-      rua: data.rua,
-      numero: data.numero,
-      cepPaciente: data.cep.replace(/\D/g, ""),
-      cidadePaciente: data.cidade.trim(),
-      ufPaciente: uf,
-      unidadeSelecionada: {
-        nome: clinicaNome,
-        endereco: clinicaEndereco,
-        bairro: "Centro",
-        cidade: data.cidade.trim(),
-        uf,
-        cep: data.cep.replace(/\D/g, "") || "00000000",
-        telefone: "",
-      },
-    };
-
-    const registroValidacao = data.incluirQrCode
-      ? await salvarValidacao({
-          paciente: input.nome,
-          cpf,
-          cidade: cidadeUf,
-          hospital: clinicaNome,
-          cid: data.cid,
-          doenca: doencaTxt,
-          dataAtendimento: formatarDataBr(data.dataInicio),
-          periodoAfastamento: dias === 1 ? "1 dia(s)" : `${dias} dia(s)`,
-          medico: medicoParaHospital(data.hospitalId).nome,
-          crm: formatarCrmMedico(medicoParaHospital(data.hospitalId), uf),
-          dataEmissao: `${formatarDataBr(data.dataInicio)} às ${input.horaChegada}`,
-        })
-      : null;
-
-    const validacaoUrl = registroValidacao
-      ? `${origemPublica()}/validar/${registroValidacao.token}`
-      : "";
     const meta = clientMeta();
 
-    const lead = await salvarSolicitacao({
-      paciente: input.nome,
-      cpf,
-      telefone: input.telefone,
-      email: input.email,
-      hospitalId: data.hospitalId,
-      cid: data.cid,
-      doenca: doencaTxt,
-      dataInicio: data.dataInicio,
-      dataFim,
-      diasAfastamento: dias,
-      tokenValidacao: registroValidacao?.token ?? "",
-      validacaoUrl,
-      ip: meta.ip,
-      userAgent: meta.userAgent,
-      status: "preview",
-      input,
-      pdfFinalGeradoEm: data.gerarComMarcaDagua ? undefined : new Date().toISOString(),
-      criadoPorId: actor.role === "vendedor" ? actor.userId : "owner",
-      criadoPorNome: actor.nome,
-      criadoPorEmail: actor.email,
-    });
-
-    await registrarEventoOperacional({
-      tipo: "request.manual_created",
-      resumo: `Solicitação manual pendente criada (${dias} dia(s)) por ${actor.nome}`,
-      referenciaId: lead.id,
-    });
-
-    try {
-      await emitirEventoCore({
-        event_type: "form.step_completed",
-        request_ref: lead.id,
-        lead_ref: {
-          name: input.nome,
-          phone_e164: input.telefone,
-          email: input.email,
-        },
-        metadata: {
-          source: "admin_manual",
-          days_requested: dias,
-          is_preview: data.gerarComMarcaDagua,
-          awaiting_pix_confirmation: true,
-        },
-      });
-    } catch (err) {
-      console.error("[adminCriarManual] emitirEventoCore falhou", err);
+    const parsed = manualSchema.safeParse(rawData);
+    if (!parsed.success) {
+      const primeiroErro = parsed.error.issues[0];
+      const campo = primeiroErro?.path?.join(".") || "formulário";
+      const msg =
+        primeiroErro?.message && primeiroErro.message !== "Required"
+          ? `${primeiroErro.message} (${campo})`
+          : `Campo obrigatório inválido ou vazio: ${campo}`;
+      const nomeTentado = typeof rawData.nome === "string" ? rawData.nome.trim() : "";
+      await registrarEventoOperacional({
+        tipo: "request.manual_failed",
+        resumo: `Falha ao gerar atestado manual por ${actor.nome}: ${msg}`,
+        actorId: actor.userId,
+        actorNome: actor.nome,
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        status: "erro",
+        detalhes: `${nomeTentado ? `Paciente: ${nomeTentado} | ` : ""}Erro de validação: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`,
+        ip: meta.ip,
+      }).catch(() => {});
+      return { success: false as const, message: msg };
     }
 
-    if (!data.baixarPdf) {
+    const data = parsed.data;
+    const hospital = getHospitalById(data.hospitalId);
+    if (!hospital) {
+      await registrarEventoOperacional({
+        tipo: "request.manual_failed",
+        resumo: `Falha ao gerar atestado manual por ${actor.nome}: Hospital inválido (${data.hospitalId})`,
+        actorId: actor.userId,
+        actorNome: actor.nome,
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        status: "erro",
+        ip: meta.ip,
+      }).catch(() => {});
+      return { success: false as const, message: "Hospital inválido" };
+    }
+
+    try {
+      const dias = data.diasAfastamento;
+      const dataFim = dias <= 1 ? data.dataInicio : addDiasIso(data.dataInicio, dias - 1);
+      const cpf = data.cpf.replace(/\D/g, "");
+      const uf = data.uf.toUpperCase();
+      const cidadeUf = `${data.cidade.trim()} - ${uf}`;
+      const doencaTxt = textoDoencaNoAtestado(data.doenca, data.cid);
+
+      const clinicaNome =
+        data.clinicaNome.trim() ||
+        (hospital.layout === "unimed" ? `Unimed ${data.cidade.trim()}` : hospital.name);
+      const clinicaEndereco = data.clinicaEndereco.trim() || `Centro, ${data.cidade.trim()} - ${uf}`;
+
+      const input = {
+        hospitalId: data.hospitalId,
+        modeloPdf: data.modeloPdf,
+        tipoAtestado: data.tipoAtestado,
+        cid: data.cid,
+        doenca: data.doenca,
+        dataInicio: data.dataInicio,
+        dataFim,
+        horaChegada: data.horaChegada || "09:00",
+        horaSaida: "",
+        diasAfastamento: dias,
+        nome: data.nome.trim(),
+        dataNascimento: data.dataNascimento,
+        cpf,
+        email: data.email.trim(),
+        telefone: data.telefone.replace(/\D/g, ""),
+        rua: data.rua,
+        numero: data.numero,
+        cepPaciente: data.cep.replace(/\D/g, ""),
+        cidadePaciente: data.cidade.trim(),
+        ufPaciente: uf,
+        unidadeSelecionada: {
+          nome: clinicaNome,
+          endereco: clinicaEndereco,
+          bairro: "Centro",
+          cidade: data.cidade.trim(),
+          uf,
+          cep: data.cep.replace(/\D/g, "") || "00000000",
+          telefone: "",
+        },
+      };
+
+      const registroValidacao = data.incluirQrCode
+        ? await salvarValidacao({
+            paciente: input.nome,
+            cpf,
+            cidade: cidadeUf,
+            hospital: clinicaNome,
+            cid: data.cid,
+            doenca: doencaTxt,
+            dataAtendimento: formatarDataBr(data.dataInicio),
+            periodoAfastamento: dias === 1 ? "1 dia(s)" : `${dias} dia(s)`,
+            medico: medicoParaHospital(data.hospitalId).nome,
+            crm: formatarCrmMedico(medicoParaHospital(data.hospitalId), uf),
+            dataEmissao: `${formatarDataBr(data.dataInicio)} às ${input.horaChegada}`,
+          })
+        : null;
+
+      const validacaoUrl = registroValidacao
+        ? `${origemPublica()}/validar/${registroValidacao.token}`
+        : "";
+
+      const lead = await salvarSolicitacao({
+        paciente: input.nome,
+        cpf,
+        telefone: input.telefone,
+        email: input.email,
+        hospitalId: data.hospitalId,
+        cid: data.cid,
+        doenca: doencaTxt,
+        dataInicio: data.dataInicio,
+        dataFim,
+        diasAfastamento: dias,
+        tokenValidacao: registroValidacao?.token ?? "",
+        validacaoUrl,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        status: "preview",
+        input,
+        pdfFinalGeradoEm: data.gerarComMarcaDagua ? undefined : new Date().toISOString(),
+        criadoPorId: actor.role === "vendedor" ? actor.userId : "owner",
+        criadoPorNome: actor.nome,
+        criadoPorEmail: actor.email,
+      });
+
+      await registrarEventoOperacional({
+        tipo: "request.manual_created",
+        resumo: `Atestado manual gerado (${input.nome}, ${dias} dia(s), CID ${data.cid}) por ${actor.nome}`,
+        referenciaId: lead.id,
+        actorId: actor.userId,
+        actorNome: actor.nome,
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        status: "ok",
+        detalhes: `Modelo: ${data.modeloPdf} | Prévia PNG: ${data.gerarComMarcaDagua ? "sim" : "não"} | QR: ${data.incluirQrCode ? "sim" : "não"} | CPF: ${mascararCpfAdmin(cpf)}`,
+        ip: meta.ip,
+      });
+
+      try {
+        await emitirEventoCore({
+          event_type: "form.step_completed",
+          request_ref: lead.id,
+          lead_ref: {
+            name: input.nome,
+            phone_e164: input.telefone,
+            email: input.email,
+          },
+          metadata: {
+            source: "admin_manual",
+            days_requested: dias,
+            is_preview: data.gerarComMarcaDagua,
+            awaiting_pix_confirmation: true,
+          },
+        });
+      } catch (err) {
+        console.error("[adminCriarManual] emitirEventoCore falhou", err);
+      }
+
+      if (!data.baixarPdf) {
+        return {
+          success: true as const,
+          id: lead.id,
+          pdf: null as string | null,
+          filename: null as string | null,
+          formato: data.gerarComMarcaDagua ? ("png_previa" as const) : ("pdf" as const),
+        };
+      }
+
+      const bytes = await buildAtestadoPdfBytes({
+        ...input,
+        validacaoUrl: validacaoUrl || undefined,
+        omitirQrCode: !data.incluirQrCode,
+        marcaDagua: data.gerarComMarcaDagua,
+      });
+
+      const slugNome = input.nome
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-zA-Z0-9]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .toLowerCase()
+        .slice(0, 40);
+      const filename = data.gerarComMarcaDagua
+        ? `previa-atestado-${slugNome || "documento"}.png`
+        : `atestado-${slugNome || "documento"}.pdf`;
+
       return {
         success: true as const,
         id: lead.id,
-        pdf: null as string | null,
-        filename: null as string | null,
+        pdf: bytesToDataUrl(bytes),
+        filename,
         formato: data.gerarComMarcaDagua ? ("png_previa" as const) : ("pdf" as const),
       };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Erro interno ao gerar atestado manual";
+      console.error("[adminCriarManual] erro inesperado", err);
+      await registrarEventoOperacional({
+        tipo: "request.manual_failed",
+        resumo: `Erro ao gerar atestado manual por ${actor.nome}: ${msg}`,
+        actorId: actor.userId,
+        actorNome: actor.nome,
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        status: "erro",
+        detalhes: `Paciente: ${data.nome} | ${msg}`,
+        ip: meta.ip,
+      }).catch(() => {});
+      return { success: false as const, message: msg };
     }
-
-    const bytes = await buildAtestadoPdfBytes({
-      ...input,
-      validacaoUrl: validacaoUrl || undefined,
-      omitirQrCode: !data.incluirQrCode,
-      marcaDagua: data.gerarComMarcaDagua,
-    });
-
-    const slugNome = input.nome
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^a-zA-Z0-9]+/g, "-")
-      .replace(/^-|-$/g, "")
-      .toLowerCase()
-      .slice(0, 40);
-    const filename = data.gerarComMarcaDagua
-      ? `previa-atestado-${slugNome || "documento"}.png`
-      : `atestado-${slugNome || "documento"}.pdf`;
-
-    return {
-      success: true as const,
-      id: lead.id,
-      pdf: bytesToDataUrl(bytes),
-      filename,
-      formato: data.gerarComMarcaDagua ? ("png_previa" as const) : ("pdf" as const),
-    };
   });
 
 export const adminObterCodigoValidacao = createServerFn({ method: "POST" })
@@ -1246,7 +1330,7 @@ export const adminObterCodigoValidacao = createServerFn({ method: "POST" })
     }
     const lead = await buscarSolicitacao(data.id);
     if (!lead || !lead.tokenValidacao) return { success: false as const, documentCode: "" };
-    if (actor.role === "vendedor" && lead.criadoPorId !== actor.userId) {
+    if (actor.role === "vendedor" && !leadPertenceAoVendedor(lead, actor)) {
       return { success: false as const, documentCode: "" };
     }
     const rec = await buscarValidacao(lead.tokenValidacao);
@@ -1275,6 +1359,12 @@ export const adminRevogarDocumento = createServerFn({ method: "POST" })
       tipo: "document.revoked",
       resumo: `Documento ${res.documentCode} revogado administrativamente`,
       referenciaId: res.documentCode,
+      actorId: "owner",
+      actorNome: "Administrador",
+      actorEmail: "admin",
+      actorRole: "owner",
+      status: "aviso",
+      detalhes: data.motivo,
     });
     return res;
   });
@@ -1353,4 +1443,30 @@ export const adminReprocessarOutboxCrm = createServerFn({ method: "POST" })
     exigirSessao(data.session);
     const result = await reprocessarEventosFalhos();
     return { success: true as const, ...result };
+  });
+
+export const adminListarLogs = createServerFn({ method: "POST" })
+  .validator((d: unknown) =>
+    z
+      .object({
+        session: z.string().min(1),
+        limit: z.number().int().min(1).max(2000).optional().default(500),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }) => {
+    exigirSessao(data.session);
+    const todos = await listarEventosOperacionais(data.limit);
+    const now = new Date();
+    const erros = todos.filter((e) => e.status === "erro" || e.tipo.endsWith("_failed")).length;
+    const hoje = todos.filter((e) => isTodayBrazil(e.em, now)).length;
+    return {
+      success: true as const,
+      logs: todos,
+      resumo: {
+        total: todos.length,
+        erros,
+        hoje,
+      },
+    };
   });

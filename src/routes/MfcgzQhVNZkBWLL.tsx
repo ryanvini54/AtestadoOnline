@@ -51,6 +51,7 @@ import { CID_CATALOGO_BASE, CID_GRUPOS_ADMIN } from "@/lib/cid-catalog-official"
 import { AdminCidManager } from "@/components/AdminCidManager";
 import { AdminFinancialDashboard } from "@/components/AdminFinancialDashboard";
 import { AdminIntegrationsHealth } from "@/components/AdminIntegrationsHealth";
+import { AdminLogsTab } from "@/components/AdminLogsTab";
 import { AdminX1SalesManager } from "@/components/AdminX1SalesManager";
 import { adminCriarLinkPagamento, adminListarLinksPagamento } from "@/lib/link-pagamento.functions";
 import { pdfDataUrlToPng } from "@/lib/pdf-preview-image";
@@ -553,6 +554,7 @@ function AdminDashboard() {
     | "cid"
     | "vendas"
     | "integracoes"
+    | "logs"
     | "acessos"
   >("leads");
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -1832,6 +1834,7 @@ function AdminDashboard() {
                 ["cid", "Classificação CID"],
                 ["vendas", "Central de Vendas X1"],
                 ["integracoes", "Integrações & WhatsApp"],
+                ["logs", "Logs"],
                 ["acessos", `Triagem (${stats?.totalAcessos ?? 0})`],
               ] as const)
             : ([
@@ -1884,6 +1887,8 @@ function AdminDashboard() {
         {isOwner && tab === "integracoes" && session ? (
           <AdminIntegrationsHealth session={session} />
         ) : null}
+
+        {isOwner && tab === "logs" && session ? <AdminLogsTab session={session} /> : null}
 
         {tab === "manual" && session ? (
           <FormularioManual
@@ -3045,6 +3050,10 @@ function FormularioManual({
 }) {
   const [form, setForm] = useState(MANUAL_INICIAL);
   const [busy, setBusy] = useState(false);
+  const [erroForm, setErroForm] = useState("");
+  const [ultimoDownload, setUltimoDownload] = useState<{ href: string; filename: string } | null>(
+    null,
+  );
   const [incluirQrCode, setIncluirQrCode] = useState(true);
   const [gerarComMarcaDagua, setGerarComMarcaDagua] = useState(false);
   const [cidOptions, setCidOptions] = useState<
@@ -3097,13 +3106,66 @@ function FormularioManual({
   const motivo = cidOptions.find((c) => c.codigo === cidSelecionado);
 
   function set<K extends keyof typeof MANUAL_INICIAL>(k: K, v: (typeof MANUAL_INICIAL)[K]) {
+    setErroForm("");
     setForm((f) => ({ ...f, [k]: v }));
+  }
+
+  function baixarArquivoBlob(dataUrl: string, filename: string) {
+    try {
+      const [header, b64] = dataUrl.split(",");
+      if (header && b64 && header.includes(";base64")) {
+        const mime = header.slice(5, header.indexOf(";")) || "application/octet-stream";
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+        setUltimoDownload({ href: blobUrl, filename });
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        return;
+      }
+    } catch {
+      /* fallback direto */
+    }
+    setUltimoDownload({ href: dataUrl, filename });
+    const a = document.createElement("a");
+    a.href = dataUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    setErroForm("");
+    if (form.nome.trim().length < 2) {
+      const msg = "Informe o nome completo do paciente.";
+      setErroForm(msg);
+      onError(msg);
+      return;
+    }
+    const cpfDigits = form.cpf.replace(/\D/g, "");
+    if (cpfDigits.length !== 11 || /^(\d)\1{10}$/.test(cpfDigits)) {
+      const msg = "CPF inválido. Confira os 11 dígitos antes de gerar.";
+      setErroForm(msg);
+      onError(msg);
+      return;
+    }
     if (!motivo) {
-      onError("Selecione o CID antes de gerar o documento.");
+      const msg = "Selecione o CID antes de gerar o documento.";
+      setErroForm(msg);
+      onError(msg);
+      return;
+    }
+    if (!form.cidade.trim()) {
+      const msg = "Informe a cidade antes de gerar o documento.";
+      setErroForm(msg);
+      onError(msg);
       return;
     }
     setBusy(true);
@@ -3136,27 +3198,34 @@ function FormularioManual({
         },
       });
       if (!r.success) {
-        onError("message" in r ? r.message : "Falha ao criar");
+        const msg = "message" in r ? r.message : "Falha ao criar";
+        setErroForm(msg);
+        onError(msg);
         return;
       }
+      const nomeSalvo = form.nome;
       if (r.pdf && r.filename) {
-        const downloadHref =
-          gerarComMarcaDagua ? await pdfDataUrlToPng(r.pdf, 2) : r.pdf;
-        const a = document.createElement("a");
-        a.href = downloadHref;
-        a.download = r.filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
+        let downloadHref = r.pdf;
+        let filenameFinal = r.filename;
+        if (gerarComMarcaDagua) {
+          try {
+            downloadHref = await pdfDataUrlToPng(r.pdf, 2);
+          } catch {
+            filenameFinal = r.filename.replace(/\.png$/i, ".pdf");
+          }
+        }
+        baixarArquivoBlob(downloadHref, filenameFinal);
       }
       setForm({ ...MANUAL_INICIAL, hospitalId: form.hospitalId, uf: form.uf, cidade: form.cidade });
       await onDone(
         gerarComMarcaDagua
-          ? `Prévia PNG de ${form.nome} gerada com marca d'água.`
-          : `Cliente ${form.nome} criado. PDF final baixado.`,
+          ? `Prévia de ${nomeSalvo} gerada com marca d'água.`
+          : `Cliente ${nomeSalvo} criado. PDF final baixado.`,
       );
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Erro ao criar atestado");
+      const msg = err instanceof Error ? err.message : "Erro ao criar atestado";
+      setErroForm(msg);
+      onError(msg);
     } finally {
       setBusy(false);
     }
@@ -3461,6 +3530,25 @@ function FormularioManual({
           </button>
         </div>
       </div>
+
+      {erroForm ? (
+        <div className="mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+          {erroForm}
+        </div>
+      ) : null}
+
+      {ultimoDownload ? (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+          <span>Documento pronto: <strong>{ultimoDownload.filename}</strong></span>
+          <a
+            href={ultimoDownload.href}
+            download={ultimoDownload.filename}
+            className="rounded-lg bg-[#00995D] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90"
+          >
+            Baixar novamente
+          </a>
+        </div>
+      ) : null}
 
       <button
         type="submit"

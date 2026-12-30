@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { marcarPagoPorCpf } from "./admin-store.ts";
+import { marcarPagoPorCpf, registrarEventoOperacional } from "./admin-store.ts";
 import { resolverAtorSessao } from "./admin-users-store.ts";
 import { cpfValido, UFS } from "./funnel-utils.ts";
 import {
@@ -104,6 +104,16 @@ export const adminCriarLinkPagamento = createServerFn({ method: "POST" })
 
     try {
       await salvarLinkPagamento(record);
+      void registrarEventoOperacional({
+        tipo: "payment_link.created",
+        resumo: `Link de pagamento criado (${record.name}, ${record.days}d, R$ ${record.amount.toFixed(2)}) por ${actor.nome}`,
+        referenciaId: record.code,
+        actorId: actor.userId,
+        actorNome: actor.nome,
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        status: "ok",
+      }).catch(() => {});
       return {
         success: true as const,
         record: {
@@ -121,6 +131,16 @@ export const adminCriarLinkPagamento = createServerFn({ method: "POST" })
       console.error("[adminCriarLinkPagamento] falha ao salvar link", {
         error: error instanceof Error ? error.name : "erro desconhecido",
       });
+      void registrarEventoOperacional({
+        tipo: "payment_link.failed",
+        resumo: `Erro ao criar link de pagamento por ${actor.nome}`,
+        actorId: actor.userId,
+        actorNome: actor.nome,
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        status: "erro",
+        detalhes: error instanceof Error ? error.message : "Erro desconhecido",
+      }).catch(() => {});
       return {
         success: false as const,
         message: error instanceof Error ? error.message : "Não foi possível criar o link.",

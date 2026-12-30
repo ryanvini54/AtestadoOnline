@@ -16,7 +16,9 @@ import {
 } from "../src/lib/admin-period.ts";
 import {
   atualizarSolicitacao,
+  listarEventosOperacionais,
   listarSolicitacoes,
+  registrarEventoOperacional,
   salvarSolicitacao,
   validarSessaoAdmin,
 } from "../src/lib/admin-store.ts";
@@ -769,5 +771,29 @@ describe("Admin Team / Sub-admin Gateway", () => {
       else g.__meuatestadoAdmin = prevAdmin;
       rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it("registra logs operacionais com ator, status e detalhes de erro", async () => {
+    await registrarEventoOperacional({
+      tipo: "request.manual_failed",
+      resumo: "Falha ao gerar atestado manual por Natália: CPF inválido",
+      actorId: "vnd_natalia_test",
+      actorNome: "Natália",
+      actorEmail: "natalia@meuatestado.co",
+      actorRole: "vendedor",
+      status: "erro",
+      detalhes: "Erro de validação: cpf: CPF inválido",
+      ip: "127.0.0.1",
+    });
+
+    const logs = await listarEventosOperacionais(10);
+    const encontrado = logs.find(
+      (l) => l.tipo === "request.manual_failed" && l.actorEmail === "natalia@meuatestado.co",
+    );
+    assert.ok(encontrado);
+    assert.equal(encontrado.status, "erro");
+    assert.equal(encontrado.actorNome, "Natália");
+    assert.equal(encontrado.actorRole, "vendedor");
+    assert.match(encontrado.detalhes || "", /CPF inválido/);
   });
 });
