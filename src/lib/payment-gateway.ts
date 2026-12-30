@@ -1,4 +1,5 @@
 import QRCode from "qrcode";
+import { registrarEventoOperacional } from "./admin-store.ts";
 import { readEnv } from "./env.ts";
 import { getRedis, REDIS_KEYS } from "./redis.ts";
 
@@ -103,9 +104,27 @@ function defaultPostbackUrl(): string | undefined {
   return undefined;
 }
 
-function sanitizeProviderError(status: number, body: string): never {
+function sanitizeProviderError(
+  status: number,
+  body: string,
+  provider?: PaymentGatewayProvider,
+): never {
   // Nunca expor nome do provedor ao cliente
-  console.error("[pagamento] falha HTTP", status, body.slice(0, 400));
+  console.error("[pagamento] falha HTTP", provider || "", status, body.slice(0, 400));
+  let parsedErr = "";
+  try {
+    const j = JSON.parse(body) as { error?: string; message?: string; error_code?: string };
+    parsedErr = [j.error_code, j.error || j.message].filter(Boolean).join(" — ");
+  } catch {
+    parsedErr = body.slice(0, 200);
+  }
+  void registrarEventoOperacional({
+    tipo: "payment.pix_failed",
+    resumo: `Falha na gateway ${provider || "pix"} (HTTP ${status})`,
+    actorRole: "sistema",
+    status: "erro",
+    detalhes: parsedErr || `HTTP ${status}`,
+  }).catch(() => {});
   if (status === 401 || status === 403) {
     throw new Error("Pagamento indisponível no momento. Tente novamente.");
   }
@@ -113,6 +132,70 @@ function sanitizeProviderError(status: number, body: string): never {
     throw new Error("Não foi possível gerar o Pix. Confira seus dados e tente de novo.");
   }
   throw new Error("Não foi possível gerar o pagamento. Tente novamente em instantes.");
+}
+
+export async function testarConexaoGateway(
+  provider: PaymentGatewayProvider,
+): Promise<{ ok: boolean; status: number; message: string }> {
+  const key = provider === "ryzehub" ? ryzeApiKey() : cyberApiKey();
+  if (!key) {
+    return {
+      ok: false,
+      status: 0,
+      message: `Variável ${provider === "ryzehub" ? "RYZEHUB_API_KEY" : "CYBERHUB_API_KEY"} não encontrada na Vercel.`,
+    };
+  }
+  if (provider === "ryzehub" && key.startsWith("pk_")) {
+    return {
+      ok: false,
+      status: 403,
+      message: "Você colocou a chave PÚBLICA (pk_live_...). Use a chave SECRETA (sk_live_...).",
+    };
+  }
+
+  const url =
+    provider === "ryzehub"
+      ? `${RYZEHUB_API_BASE}/api/pix/transactions?limit=1`
+      : `${CYBERHUB_API_BASE}/payments/transactions?limit=1`;
+
+  try {
+    const res = await fetch(url, {
+      headers: { "X-Api-Key": key },
+      signal: AbortSignal.timeout(10_000),
+    });
+    const text = await res.text();
+    let msg = "";
+    try {
+      const j = JSON.parse(text) as { error?: string; message?: string; error_code?: string };
+      msg = [j.error_code, j.error || j.message].filter(Boolean).join(" — ");
+    } catch {
+      msg = text.slice(0, 180);
+    }
+    if (res.ok) {
+      return { ok: true, status: res.status, message: "Conexão OK! Chave aceita pela gateway." };
+    }
+    if (res.status === 403) {
+      return {
+        ok: false,
+        status: 403,
+        message: `HTTP 403 (${msg || "Acesso negado"}). Verifique na RyzeHub se há IP Whitelist ativo ou se a chave é sk_live_.`,
+      };
+    }
+    if (res.status === 401) {
+      return {
+        ok: false,
+        status: 401,
+        message: `HTTP 401 (${msg || "Chave inválida"}). Confira RYZEHUB_API_KEY na Vercel.`,
+      };
+    }
+    return { ok: false, status: res.status, message: `HTTP ${res.status}: ${msg || "Erro"}` };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      message: err instanceof Error ? err.message : "Erro de rede ao testar gateway",
+    };
+  }
 }
 
 export type CriarPixInput = {
@@ -217,7 +300,7 @@ async function criarTransacaoRyzeHub(input: CriarPixInput, amount: number): Prom
   });
 
   const text = await res.text();
-  if (!res.ok) sanitizeProviderError(res.status, text);
+  if (!res.ok) sanitizeProviderError(res.status, text, "ryzehub");
 
   let json: {
     success?: boolean;
@@ -309,7 +392,7 @@ async function criarTransacaoCyberHub(input: CriarPixInput, amount: number): Pro
   });
 
   const text = await res.text();
-  if (!res.ok) sanitizeProviderError(res.status, text);
+  if (!res.ok) sanitizeProviderError(res.status, text, "cyberhub");
 
   let json: {
     success?: boolean;

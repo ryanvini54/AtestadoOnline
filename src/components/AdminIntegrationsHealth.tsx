@@ -4,6 +4,7 @@ import {
   adminObterConfigGateway,
   adminObterSaudeIntegracoes,
   adminReprocessarOutboxCrm,
+  adminTestarGateway,
 } from "@/lib/admin.functions";
 
 type HealthData = Awaited<ReturnType<typeof adminObterSaudeIntegracoes>>;
@@ -15,6 +16,7 @@ export function AdminIntegrationsHealth({ session }: { session: string }) {
   const [loading, setLoading] = useState(false);
   const [busyRetry, setBusyRetry] = useState(false);
   const [busyGateway, setBusyGateway] = useState<"" | "ryzehub" | "cyberhub">("");
+  const [testingGateway, setTestingGateway] = useState<"" | "ryzehub" | "cyberhub">("");
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
 
@@ -49,6 +51,21 @@ export function AdminIntegrationsHealth({ session }: { session: string }) {
       setErr(e instanceof Error ? e.message : "Erro ao alterar gateway.");
     } finally {
       setBusyGateway("");
+    }
+  }
+
+  async function onTestarGateway(provider: "ryzehub" | "cyberhub") {
+    setTestingGateway(provider);
+    setMsg("");
+    setErr("");
+    try {
+      const res = await adminTestarGateway({ data: { session, provider } });
+      if (res.ok) setMsg(`[${provider.toUpperCase()}] ${res.message}`);
+      else setErr(`[${provider.toUpperCase()}] ${res.message}`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Erro ao testar gateway.");
+    } finally {
+      setTestingGateway("");
     }
   }
 
@@ -183,6 +200,14 @@ export function AdminIntegrationsHealth({ session }: { session: string }) {
                     >
                       Webhook Secret: {p.webhookSecretConfigured ? "Configurado" : "Pendente na Vercel"}
                     </span>
+                    <button
+                      type="button"
+                      disabled={testingGateway !== ""}
+                      onClick={() => void onTestarGateway(id)}
+                      className="rounded border border-slate-300 bg-white px-2 py-0.5 font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                    >
+                      {testingGateway === id ? "Testando…" : "Testar chave"}
+                    </button>
                   </div>
                 </div>
               );

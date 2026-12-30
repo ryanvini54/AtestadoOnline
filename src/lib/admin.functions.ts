@@ -48,6 +48,7 @@ import { validateCpfFormatAndDigits } from "./cpf-validation.ts";
 import {
   getPaymentGatewayStatus,
   setActivePaymentGateway,
+  testarConexaoGateway,
 } from "./payment-gateway.ts";
 
 function exigirSessao(session: string) {
@@ -1509,4 +1510,19 @@ export const adminAlterarGatewayAtivo = createServerFn({ method: "POST" })
     }).catch(() => {});
     const status = await getPaymentGatewayStatus();
     return { success: true as const, ...status };
+  });
+
+export const adminTestarGateway = createServerFn({ method: "POST" })
+  .validator((d: unknown) =>
+    z
+      .object({
+        session: z.string().min(1),
+        provider: z.enum(["ryzehub", "cyberhub"]),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }) => {
+    exigirSessao(data.session);
+    const res = await testarConexaoGateway(data.provider);
+    return { success: true as const, ...res };
   });
