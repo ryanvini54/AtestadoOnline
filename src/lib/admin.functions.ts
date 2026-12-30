@@ -186,7 +186,7 @@ export const adminDashboard = createServerFn({ method: "POST" })
     const todayKey = dateKeyBrazil(now);
     const inPeriod = (iso?: string | null) => isInAdminPeriod(iso, data.periodo, now);
 
-    await reconciliarLeadsConvites();
+    await Promise.all([reconciliarLeadsConvites(), autoSincronizarPixRecentes()]);
 
     if (actor.role === "vendedor") {
       const [todasSolicitacoes, resumoEquipe] = await Promise.all([
@@ -1607,100 +1607,120 @@ export const adminTestarGateway = createServerFn({ method: "POST" })
     return { success: true as const, ...res };
   });
 
+let lastAutoSyncMs = 0;
+
+async function autoSincronizarPixRecentes(): Promise<void> {
+  const now = Date.now();
+  if (now - lastAutoSyncMs < 20_000) return;
+  lastAutoSyncMs = now;
+  try {
+    await sincronizarPagamentosPendentesInterno(8, 3 * 60 * 60 * 1000, "auto");
+  } catch (err) {
+    console.error("[autoSincronizarPixRecentes] falha", err);
+  }
+}
+
+async function sincronizarPagamentosPendentesInterno(
+  maxToScan: number,
+  maxAgeMs: number,
+  origem: "auto" | "manual",
+) {
+  const todos = await listarPagamentos();
+  const limite = Date.now() - maxAgeMs;
+  const pendentes = todos.filter(
+    (p) => p.status === "pending" && p.transactionId && Date.parse(p.createdAt || "") >= limite,
+  );
+
+  let verificados = 0;
+  let confirmados = 0;
+  let erros = 0;
+
+  for (const p of pendentes.slice(0, maxToScan)) {
+    verificados++;
+    try {
+      const remote = await buscarTransacao(p.transactionId);
+      if (!isVerifiedPaidTransaction(p.transactionId, p.amountCents, remote)) continue;
+
+      const lockToken = await acquirePagamentoConfirmationLock(p.orderId);
+      if (!lockToken) continue;
+      try {
+        const paidAt = remote.paidAt || new Date().toISOString();
+        const fee = remote.feeAmount ?? p.feeAmount;
+        const net = remote.netAmount ?? Math.max(0, p.amount - fee);
+        const updated = await atualizarPagamento(p.orderId, {
+          status: "paid",
+          paidAt,
+          paidAtUtc: toUtmifyUtc(paidAt),
+          feeAmount: fee,
+          netAmount: net,
+        });
+        if (!updated) continue;
+
+        confirmados++;
+        let vendedorId = updated.criadoPorId || "";
+        let vendedorNome = updated.criadoPorNome || "";
+        if (updated.pixLinkCode) {
+          if (!vendedorNome || !vendedorId) {
+            const linkRec = await buscarLinkPagamento(updated.pixLinkCode);
+            vendedorId = vendedorId || linkRec?.criadoPorId || "";
+            vendedorNome = vendedorNome || linkRec?.criadoPorNome || "";
+          }
+          await marcarLinkPagamentoPago(updated.pixLinkCode, updated.transactionId, paidAt);
+        }
+
+        await registrarNotificacaoPixAprovado({
+          orderId: updated.orderId,
+          amount: updated.amount,
+          vendedorId: vendedorId || null,
+          vendedorNome,
+          clienteNome: updated.customer.name,
+        });
+
+        const document = updated.customer.document.replace(/\D/g, "");
+        if (updated.solicitacaoId) {
+          await atualizarSolicitacao(updated.solicitacaoId, { status: "pago" });
+        } else if (document.length === 11) {
+          await marcarPagoPorCpf(document);
+        }
+
+        await reconcileVerifiedPaymentToX1Sale({
+          orderId: updated.orderId,
+          transactionId: updated.transactionId,
+          amountCents: updated.amountCents,
+          feeCents: Math.round((fee || 0) * 100),
+          paidAt,
+          customerPhone: updated.customer.phone,
+          customerEmail: updated.customer.email,
+        });
+
+        await registrarEventoOperacional({
+          tipo: origem === "auto" ? "payment.synced_auto" : "payment.synced_manual",
+          resumo: `Pix pendente confirmado (${origem}): R$ ${updated.amount.toFixed(2)} (${updated.customer.name})`,
+          referenciaId: updated.orderId,
+          actorId: "owner",
+          actorNome: origem === "auto" ? "Sistema (Auto-sync)" : "Administrador",
+          actorRole: origem === "auto" ? "sistema" : "owner",
+          status: "ok",
+          detalhes: `txn=${updated.transactionId}`,
+        });
+      } finally {
+        await releasePagamentoConfirmationLock(p.orderId, lockToken).catch(() => {});
+      }
+    } catch {
+      erros++;
+    }
+  }
+
+  return { verificados, confirmados, erros };
+}
+
 export const adminSincronizarPagamentosPendentes = createServerFn({ method: "POST" })
   .validator((d: unknown) => z.object({ session: z.string().min(1) }).parse(d))
   .handler(async ({ data }) => {
     exigirSessao(data.session);
-    const todos = await listarPagamentos();
-    const limite = Date.now() - 7 * 24 * 60 * 60 * 1000;
-    const pendentes = todos.filter(
-      (p) => p.status === "pending" && p.transactionId && Date.parse(p.createdAt || "") >= limite,
-    );
-
-    let verificados = 0;
-    let confirmados = 0;
-    let erros = 0;
-
-    for (const p of pendentes.slice(0, 40)) {
-      verificados++;
-      try {
-        const remote = await buscarTransacao(p.transactionId);
-        if (!isVerifiedPaidTransaction(p.transactionId, p.amountCents, remote)) continue;
-
-        const lockToken = await acquirePagamentoConfirmationLock(p.orderId);
-        if (!lockToken) continue;
-        try {
-          const paidAt = remote.paidAt || new Date().toISOString();
-          const fee = remote.feeAmount ?? p.feeAmount;
-          const net = remote.netAmount ?? Math.max(0, p.amount - fee);
-          const updated = await atualizarPagamento(p.orderId, {
-            status: "paid",
-            paidAt,
-            paidAtUtc: toUtmifyUtc(paidAt),
-            feeAmount: fee,
-            netAmount: net,
-          });
-          if (!updated) continue;
-
-          confirmados++;
-          let vendedorId = updated.criadoPorId || "";
-          let vendedorNome = updated.criadoPorNome || "";
-          if (updated.pixLinkCode) {
-            if (!vendedorNome || !vendedorId) {
-              const linkRec = await buscarLinkPagamento(updated.pixLinkCode);
-              vendedorId = vendedorId || linkRec?.criadoPorId || "";
-              vendedorNome = vendedorNome || linkRec?.criadoPorNome || "";
-            }
-            await marcarLinkPagamentoPago(updated.pixLinkCode, updated.transactionId, paidAt);
-          }
-
-          await registrarNotificacaoPixAprovado({
-            orderId: updated.orderId,
-            amount: updated.amount,
-            vendedorId: vendedorId || null,
-            vendedorNome,
-            clienteNome: updated.customer.name,
-          });
-
-          const document = updated.customer.document.replace(/\D/g, "");
-          if (updated.solicitacaoId) {
-            await atualizarSolicitacao(updated.solicitacaoId, { status: "pago" });
-          } else if (document.length === 11) {
-            await marcarPagoPorCpf(document);
-          }
-
-          await reconcileVerifiedPaymentToX1Sale({
-            orderId: updated.orderId,
-            transactionId: updated.transactionId,
-            amountCents: updated.amountCents,
-            feeCents: Math.round((fee || 0) * 100),
-            paidAt,
-            customerPhone: updated.customer.phone,
-            customerEmail: updated.customer.email,
-          });
-
-          await registrarEventoOperacional({
-            tipo: "payment.synced_manual",
-            resumo: `Pix pendente confirmado via sincronização: R$ ${updated.amount.toFixed(2)} (${updated.customer.name})`,
-            referenciaId: updated.orderId,
-            actorId: "owner",
-            actorNome: "Administrador",
-            actorRole: "owner",
-            status: "ok",
-            detalhes: `txn=${updated.transactionId}`,
-          });
-        } finally {
-          await releasePagamentoConfirmationLock(p.orderId, lockToken).catch(() => {});
-        }
-      } catch {
-        erros++;
-      }
-    }
-
+    const res = await sincronizarPagamentosPendentesInterno(40, 7 * 24 * 60 * 60 * 1000, "manual");
     return {
       success: true as const,
-      verificados,
-      confirmados,
-      erros,
+      ...res,
     };
   });

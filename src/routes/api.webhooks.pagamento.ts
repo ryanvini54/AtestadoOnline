@@ -92,15 +92,31 @@ export const Route = createFileRoute("/api/webhooks/pagamento")({
           return jsonResponse({ ok: false }, 400);
         }
 
-        const isRyzePayload = Boolean(payload.order || payload.event);
+        const isRyzePayload = Boolean(
+          payload.order ||
+            payload.event ||
+            (payload as Record<string, unknown>).transaction_code,
+        );
         const providerHint = isRyzePayload ? "ryzehub" : validCyber ? "cyberhub" : "ryzehub";
-        const data = payload.order ?? payload.data;
+        const data =
+          payload.order ??
+          payload.data ??
+          ((payload as Record<string, unknown>).transaction_code
+            ? (payload as unknown as Record<string, unknown>)
+            : null);
         if (!data || typeof data !== "object" || Array.isArray(data)) {
           return jsonResponse({ ok: false }, 400);
         }
 
         const eventName = String(payload.event || payload.type || "").trim().toLowerCase();
-        if (eventName !== "approved" && eventName !== "pix.in.confirmation") {
+        const isPaidEvent = [
+          "approved",
+          "order.approved",
+          "pix.approved",
+          "payment.approved",
+          "pix.in.confirmation",
+        ].includes(eventName);
+        if (!isPaidEvent) {
           return jsonResponse({ ok: true, ignored: true }, 200);
         }
 

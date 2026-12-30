@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { dateKeyBrazil, shiftDateKey } from "./admin-period.ts";
 import { maskCpfFormatted } from "./cpf-validation.ts";
 import { listarPagamentos } from "./pagamento-store.ts";
 import { getRedis, REDIS_KEYS } from "./redis.ts";
@@ -63,17 +64,27 @@ export function resolveFinancialDateWindow(
       return { startMs, endMs: endMs + (toIso.length === 10 ? 86_399_999 : 0) };
     }
   }
-  const d = new Date(nowMs);
-  const startOfTodayUtc = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, 0, 0, 0);
-  if (preset === "today") return { startMs: startOfTodayUtc, endMs: nowMs };
+  const todayKey = dateKeyBrazil(new Date(nowMs));
+  const startOfTodayBrt = Date.parse(`${todayKey}T00:00:00-03:00`);
+  if (preset === "today") return { startMs: startOfTodayBrt, endMs: nowMs };
   if (preset === "yesterday") {
-    return { startMs: startOfTodayUtc - 86_400_000, endMs: startOfTodayUtc - 1 };
+    const yKey = shiftDateKey(todayKey, -1);
+    return {
+      startMs: Date.parse(`${yKey}T00:00:00-03:00`),
+      endMs: startOfTodayBrt - 1,
+    };
   }
-  if (preset === "last_7d") return { startMs: nowMs - 7 * 86_400_000, endMs: nowMs };
-  if (preset === "last_30d") return { startMs: nowMs - 30 * 86_400_000, endMs: nowMs };
+  if (preset === "last_7d") {
+    const startKey = shiftDateKey(todayKey, -6);
+    return { startMs: Date.parse(`${startKey}T00:00:00-03:00`), endMs: nowMs };
+  }
+  if (preset === "last_30d") {
+    const startKey = shiftDateKey(todayKey, -29);
+    return { startMs: Date.parse(`${startKey}T00:00:00-03:00`), endMs: nowMs };
+  }
   if (preset === "current_month") {
-    const startMonth = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1, 0, 0, 0, 0);
-    return { startMs: startMonth, endMs: nowMs };
+    const monthStartKey = `${todayKey.slice(0, 7)}-01`;
+    return { startMs: Date.parse(`${monthStartKey}T00:00:00-03:00`), endMs: nowMs };
   }
   return { startMs: 0, endMs: nowMs };
 }
